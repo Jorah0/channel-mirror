@@ -1,24 +1,31 @@
-"""Key dialogs: new key, edit key, bulk edit."""
+"""Key dialogs: new key, edit key, bulk edit, which key gets something; OBS's recordings."""
+import copy
 import os
 from pathlib import Path
-from .core import AUDIO_EXT
-from .mirror import clean_name
+from .core import AUDIO_EXT, VIDEO_EXT
+from .mirror import audio_tracks, clean_name, to_wav
 from .deck import (
     SD_DEFAULT_OUT,
     SD_FADES,
+    SD_FOLDER,
     SD_KINDS,
     SD_MODES,
+    SD_PLAY,
     sd_add_sounds,
+    sd_bind,
+    sd_keypad,
     sd_kind,
     sd_out_name,
     sd_output_choices,
     sd_play,
     sd_plays_like,
+    sd_random_list,
     sd_set_sound,
     sd_sounds,
     sd_title,
 )
-from .ui import UI, UI_SWATCH, ui_pick_sounds, ui_play_choice, ui_sound_form
+from .obs import obs_record_dirs, obs_recordings
+from .ui import DeckGrid, UI, UI_SWATCH, ui_background, ui_empty, ui_pick_sounds, ui_play_choice, ui_sound_form
 
 
 def ui_grow_kind(parent):
@@ -395,3 +402,344 @@ def ui_bulk_dialog(parent, actions):
     win.grab_set()
     win.wait_window()
     return result[0]
+
+
+def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lambda: None, sounds=False):
+    """In box: which Stream Deck key gets something - a profile and page, its keys to click: a folder, a randomizer (Random
+    Action), an empty key (a new folder / randomizer, or a key each), and for sounds a sound key too. {"vars", "state"
+    {"key", "was", "busy"}, "grid", "note", "draw", "ready": f(), "at": f() -> where (fixed while it's applied), "put":
+    f(edit, actions, at), "try_put": the same on a copy (ValueError when it can't go there)}. changed() after each click."""
+    import tkinter as tk
+    from tkinter import ttk
+    labels = deck["profiles"]()
+    w = {"prof": tk.StringVar(value=prof if prof in labels else (labels or [""])[0]), "page": tk.StringVar(value=page),
+         "new": tk.StringVar(value="key" if sounds else "folder"), "title": tk.StringVar(value=title),
+         "swap": tk.StringVar(value="add")}
+    st = {"key": None, "was": None, "busy": False}
+    cbs = {}
+    for text, k, values in (("Profile", "prof", labels), ("Page", "page", [])):
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text=text, width=8).pack(side="left")
+        cbs[k] = ttk.Combobox(row, textvariable=w[k], values=values, state="readonly", width=44)
+        cbs[k].pack(side="left")
+    ttk.Label(box, style="Hint.TLabel", wraplength=640, justify="left", text=(
+        "Click the key that gets them: a folder takes them inside, a randomizer (Random Action) gets them added, an empty "
+        "key becomes a new one" + (", a sound key gets them added or takes one in its place." if sounds else "."))).pack(
+        anchor="w", pady=(8, 0))
+    pages = lambda: deck["pages"](w["prof"].get()) if w["prof"].get() else []
+    cur = lambda: dict(pages()).get(w["page"].get())
+    keys_of = lambda: deck["keys"](cur()) if cur() else {}
+    usable = lambda a: not a or a.get("UUID") in (SD_FOLDER, SD_KINDS["Random Action"], *((SD_PLAY,) if sounds else ()))
+
+    def kind(a):
+        u = a.get("UUID")
+        return "folder" if u == SD_FOLDER else f"randomizer x{len(sd_random_list(a) or [])}" if (
+            u == SD_KINDS["Random Action"]) else sd_kind(a)[:16]
+
+    def spot(k):
+        return ",".join(str(int(x) + 1) for x in k.split(","))
+
+    def tile(pos):
+        a = keys_of().get(pos)
+        text = f"{sd_title(a).replace(chr(10), ' ')[:16]}\n{kind(a)}" if a else spot(pos)
+        if pos == st["key"]:
+            return text, UI["accent"], UI["on_accent"]
+        return (text, UI["sound"], UI["text"]) if a and usable(a) else (
+            text, UI["other"] if a else UI["empty"], UI["muted"])
+
+    def click(pos, _e=None):
+        a = keys_of().get(pos)
+        if st["busy"]:
+            return
+        if not usable(a):
+            return note.config(text="That key does something else - pick a folder, a randomizer or an empty key.")
+        st.update(key=pos, was=copy.deepcopy(a or None))
+        note.config(text="")
+        draw()
+    grid = DeckGrid(box, tile, on_click=click)
+    grid.frame.pack(anchor="w", pady=6)
+    picked = ttk.Label(box, wraplength=640, justify="left")
+    picked.pack(anchor="w")
+
+    def choices(label, var, options):
+        row = ttk.Frame(box)
+        row.pack(anchor="w", pady=(4, 0))
+        ttk.Label(row, text=label).pack(side="left")
+        for text, k in options:
+            ttk.Radiobutton(row, text=text, value=k, variable=var).pack(side="left", padx=(6, 0))
+        return row
+    row = choices("On an empty key:", w["new"], (("a key each", "key"), ("a new folder", "folder"),
+                                                 ("a new randomizer", "random")))
+    ttk.Label(row, text="named").pack(side="left", padx=(10, 4))
+    ttk.Entry(row, textvariable=w["title"], width=16).pack(side="left")
+    if sounds:
+        choices("On a sound key:", w["swap"], (("add them (it becomes a randomizer)", "add"),
+                                               ("play the new one instead", "swap")))
+    note = ttk.Label(box, style="Status.TLabel", wraplength=640, justify="left")
+
+    def draw():
+        cols, rows = deck["grid"](w["prof"].get()) if w["prof"].get() else (5, 3)
+        for k in keys_of():
+            x, y = map(int, k.split(","))
+            cols, rows = max(cols, x + 1), max(rows, y + 1)
+        cbs["page"].config(values=[n for n, _ in pages()])
+        grid.draw(cols, rows)
+        a, k = st["was"], st["key"]
+        picked.config(text="" if k is None else f"Picked: key {spot(k)} - " + (
+            "empty" if not a else f"the folder '{sd_title(a)}'" if a.get("UUID") == SD_FOLDER else
+            f"the sound key '{sd_title(a)}'" if a.get("UUID") == SD_PLAY else
+            f"the randomizer '{sd_title(a)}', {len(sd_random_list(a) or [])} in it now"))
+        changed()
+
+    def on_prof(*_):
+        st.update(key=None, was=None)
+        if w["page"].get() not in dict(pages()):
+            w["page"].set(pages()[0][0] if pages() else "")
+        draw()
+
+    def at():
+        return (w["prof"].get(), cur(), st["key"], st["was"], w["new"].get(),
+                w["title"].get().strip()[:20] or title, w["swap"].get() == "swap")
+
+    def put(edit, acts, where):
+        prof_, pf, key, was, new, name, swap = where
+        kp = sd_keypad(edit(pf))
+        if (kp.get(key) or None) != was:
+            raise ValueError("That key changed since you picked it - pick it again")
+        pid = str(((was or {}).get("Settings") or {}).get("ProfileUUID", "")).lower()
+        sub_ = next((p for _, p in deck["pages"](prof_) if p.parent.name.lower() == pid), None) if pid else None
+        n, made = sd_bind(kp, key, acts, *deck["grid"](prof_), sd_keypad(edit(sub_)) if sub_ else None, new, name, swap)
+        for i, pg in made:
+            edit(deck["folder"](prof_) / "Profiles" / i.upper() / "manifest.json", pg)
+        return n
+
+    def try_put(acts, where):
+        look = {}
+        return put(lambda p, pg=None: look.setdefault(p, copy.deepcopy(deck["page"](p)) if pg is None else pg),
+                   copy.deepcopy(acts), where)
+    w["prof"].trace_add("write", on_prof)
+    w["page"].trace_add("write", lambda *_: (st.update(key=None, was=None), draw()))
+    return {"vars": w, "state": st, "grid": grid, "note": note, "draw": draw, "start": on_prof, "at": at, "put": put,
+            "try_put": try_put, "ready": lambda: bool(st["key"] and cur() and not st["busy"])}
+
+
+def ui_put_sounds(parent, deck, wavs, say):
+    """Which Stream Deck key gets these sounds; Put them there does it (one undo) and sends it to Stream Deck."""
+    import tkinter as tk
+    from tkinter import ttk
+    win = tk.Toplevel(parent)
+    win.title("Which key gets these sounds?")
+    win.transient(parent.winfo_toplevel())
+    win.configure(bg=UI["bg"])
+    box = ttk.Frame(win, padding=16)
+    box.pack(fill="both", expand=True)
+    ttk.Label(box, wraplength=640, justify="left", text=f"{len(wavs)} sound(s): " + ", ".join(f.name for f in wavs[:8]) + (
+        " ..." if len(wavs) > 8 else "")).pack(anchor="w")
+    keys = ui_key_picker(box, deck, *deck["current"]()[:1], title="Recordings", sounds=True, changed=lambda: go.state(
+        ["!disabled"] if keys["ready"]() else ["disabled"]))
+    ttk.Label(box, style="Hint.TLabel", wraplength=640, justify="left", text=(
+        "Put them there sends it to Stream Deck (with any editor changes not sent yet): it closes and reopens for a moment, "
+        "a backup first. Undo in the Stream Deck editor.")).pack(anchor="w", pady=(8, 0))
+    keys["note"].pack(anchor="w", pady=(4, 0))
+    bar = ttk.Frame(box)
+    bar.pack(fill="x", pady=(8, 0))
+
+    def apply():
+        if not keys["ready"]():
+            return
+        acts = [sd_play(f, clean_name(f.stem)) for f in wavs]
+        try:
+            where, got = keys["at"](), []
+            if keys["try_put"](acts, where):
+                deck["change"](lambda edit: got.append(keys["put"](edit, acts, where)), f"{len(wavs)} recording(s) on a key")
+            else:  # all of them are there already: nothing to change, so Stream Deck isn't restarted
+                got.append(0)
+        except Exception as e:  # said here: nothing was changed
+            return keys["note"].config(text=f"Not put there: {e}")
+        win.destroy()
+        if got[0]:
+            deck["save"](auto=True)
+        say(f"{got[0]} sound(s) put on Stream Deck" + (f" ({len(wavs) - got[0]} already there)" if got[0] < len(wavs) else "")
+            + ".")
+    go = ttk.Button(bar, text="Put them there", style="Accent.TButton", command=apply)
+    go.pack(side="right")
+    ttk.Button(bar, text="Cancel", command=win.destroy).pack(side="right", padx=8)
+    win.bind("<Escape>", lambda e: win.destroy())
+    keys["start"]()
+    return keys
+
+
+def ui_obs_recordings(page, hub, deck, client, oc, made, private):
+    """OBS's recordings on this PC (found in the folders OBS records into, or one picked here), to pick from: their sound
+    converted to wav into a folder, then put on a Stream Deck key or sent to a linked computer. client() = the OBS
+    connection (or None); oc = the OBS tab's settings; made = the files written this session; private(folders) = what's
+    in them may be private (see the OBS tab). The recordings themselves are only ever read."""
+    import time
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+    from .peers import peer_check_files
+    from .ui_link import ui_library
+    win = tk.Toplevel(page)
+    win.title("OBS recordings")
+    win.transient(page.winfo_toplevel())
+    win.configure(bg=UI["bg"])
+    box = ttk.Frame(win, padding=16)
+    box.pack(fill="both", expand=True)
+    st, files = {"busy": False, "asked": None, "keys": None, "dirs": []}, {}
+    mixed, only, on_key = "All tracks mixed", "Nothing more", "Put them on a Stream Deck key..."
+    v = {"track": tk.StringVar(value="Track 1"), "then": tk.StringVar(value=only), "folder": tk.StringVar(
+        value=oc.get("wav_dir") or str(Path.home() / "Music" / "Channel Mirror recordings"))}
+    head = ttk.Frame(box)
+    head.pack(fill="x")
+    where = ttk.Label(head, style="Hint.TLabel", wraplength=560, justify="left")
+    where.pack(side="left", fill="x", expand=True)
+    tv = ttk.Treeview(box, columns=("when", "size"), show="tree headings", selectmode="extended", height=12)
+    ui_empty(tv, "No recordings found yet.")
+    for c, h, w_ in (("#0", "Recording", 420), ("when", "When", 210), ("size", "Size", 120)):
+        tv.heading(c, text=h)
+        tv.column(c, width=w_, stretch=c == "#0", anchor="e" if c == "size" else "w")
+    tv.pack(fill="both", expand=True, pady=8)
+
+    def row(text):
+        r = ttk.Frame(box)
+        r.pack(fill="x", pady=(2, 4))
+        ttk.Label(r, text=text, width=16).pack(side="left")
+        return r
+    r = row("Sound")
+    tracks = ttk.Combobox(r, textvariable=v["track"], values=["Track 1", mixed], state="readonly", width=34)
+    tracks.pack(side="left")
+    ttk.Label(r, text="(OBS can record several audio tracks)", style="Hint.TLabel").pack(side="left", padx=6)
+    r = row("Wav files go to")
+    ttk.Entry(r, textvariable=v["folder"]).pack(side="left", fill="x", expand=True)
+    ttk.Button(r, text="Browse...", style="Tool.TButton", command=lambda: v["folder"].set(
+        filedialog.askdirectory(parent=win, title="Where the wav files go") or v["folder"].get())).pack(side="left", padx=(6, 0))
+    r = row("Then")
+    then = ttk.Combobox(r, textvariable=v["then"], state="readonly", width=44)
+    then.pack(side="left")
+    routes = lambda: [only] + ([on_key] if deck and deck["profiles"]() else []) + [f"Send to {p['name']}" for p in hub["peers"]()]
+    then.config(values=routes(), postcommand=lambda: then.config(values=routes()))
+    note = ttk.Label(box, style="Status.TLabel", wraplength=700, justify="left")
+    note.pack(anchor="w", pady=(4, 0))
+    bar = ttk.Frame(box)
+    bar.pack(fill="x", pady=(8, 0))
+
+    def say(text):
+        if win.winfo_exists():
+            note.config(text=text)
+
+    def add(found):
+        for f, t, n in found:
+            if f not in files.values():
+                iid = tv.insert("", "end", text=f.name, values=(time.strftime("%d %b %Y %H:%M", time.localtime(t)),
+                                                                f"{n / 1e6:,.1f} MB"))
+                files[iid] = f
+
+    def look():
+        mine = [Path(oc["rec_dir"])] if oc.get("rec_dir") else []
+        c = client()
+
+        def work():
+            dirs = list(dict.fromkeys(mine + obs_record_dirs(c)))
+            return dirs, obs_recordings(dirs)
+
+        def done(got):
+            if not win.winfo_exists():
+                return
+            if isinstance(got, Exception):
+                return say(f"Couldn't list the recordings: {got}")
+            st["dirs"] = got[0]
+            private(got[0])
+            tv.delete(*tv.get_children())
+            files.clear()
+            add(got[1])
+            where.config(text="In: " + "; ".join(map(str, got[0])) if got[0] else "")
+            say(f"{len(files)} recording(s). Ctrl / Shift + click picks several." if files else
+                "No recordings there yet." if got[0] else
+                "Couldn't tell where OBS records on this PC - pick the folder with Folder... (or connect to OBS).")
+        ui_background(page, work, done)
+
+    def folder():
+        d = filedialog.askdirectory(parent=win, title="The folder OBS records into")
+        if d:
+            oc["rec_dir"] = str(Path(d))
+            look()
+
+    def chosen():
+        return [files[i] for i in tv.get_children() if i in tv.selection()]
+
+    def on_pick(_e=None):
+        f = (chosen() or [None])[0]
+        st["asked"] = f
+
+        def named(got):
+            if not win.winfo_exists() or st["asked"] != f or isinstance(got, Exception):
+                return
+            names, t = (got or ["Track 1"]) + [mixed], v["track"].get()
+            tracks.config(values=names)
+            if t not in names:  # the same track, by this recording's name for it
+                v["track"].set(next((n for n in names if n.split(":")[0] == t.split(":")[0]), names[0]))
+        if f:
+            ui_background(page, lambda: audio_tracks(f), named)
+    tv.bind("<<TreeviewSelect>>", on_pick)
+
+    def convert():
+        src, out = chosen(), v["folder"].get().strip()
+        if st["busy"]:
+            return
+        if not src or not out:
+            return say("Pick the recordings in the list first." if not src else "Pick where the wav files go first.")
+        t = v["track"].get()
+        track, route = None if t == mixed else int(t.split(":")[0].split()[1]) - 1, v["then"].get()
+        out = os.path.abspath(out)
+        oc["wav_dir"] = out
+        private([out])  # before anything is written there
+        st["busy"] = True
+        go.state(["disabled"])
+        say(f"Converting {len(src)} recording(s)...")
+
+        def work():
+            good, bad = [], []
+            for f in src:
+                try:
+                    good.append(to_wav(f, out, track))
+                except (ValueError, OSError) as e:  # one that can't be converted never stops the others
+                    bad.append(str(e))
+            return good, bad
+
+        def done(got):
+            st["busy"] = False
+            good, bad = got if not isinstance(got, Exception) else ([], [str(got)])
+            made.extend(good)  # offered to the soundboard and "From Channel Mirror..." too
+            if win.winfo_exists():
+                go.state(["!disabled"])
+            said = f"{len(good)} wav file(s) in {out}." + (" Not converted: " + "; ".join(bad[:5]) + (
+                " ..." if len(bad) > 5 else "") if bad else "")
+            say(said)
+            if not good:
+                return
+            if route == on_key and deck and win.winfo_exists():  # (closed meanwhile: they're in the folder)
+                st["keys"] = ui_put_sounds(win, deck, good, say)
+            elif route.startswith("Send to "):
+                p = next((x for x in hub["peers"]() if f"Send to {x['name']}" == route), None)
+                if not p:
+                    return say(f"{said} {route[8:]} isn't linked any more, so they weren't sent.")
+                try:  # (a long recording's wav may be too big for the link)
+                    peer_check_files("import", {}, good)
+                except (ValueError, OSError) as e:
+                    return say(f"{said} Not sent to {p['name']}: {e}")
+                hub["send"](p, "import", good, {})
+                say(f"{said} Sending to {p['name']} - how it goes shows in the Linked computers tab.")
+        ui_background(page, work, done)
+
+    def linked():
+        got = ui_library(win, hub, VIDEO_EXT, "Recordings from a linked computer")
+        add([(f, f.stat().st_mtime, f.stat().st_size) for f in got if f.is_file()])
+    go = ttk.Button(bar, text="Convert to wav", style="Accent.TButton", command=convert)
+    go.pack(side="right")
+    ttk.Button(bar, text="Close", command=win.destroy).pack(side="right", padx=8)
+    for text_, cmd in (("Folder...", folder), ("Refresh", look), ("From a linked computer...", linked)):
+        ttk.Button(bar, text=text_, style="Tool.TButton", command=cmd).pack(side="left", padx=(0, 6))
+    win.bind("<Escape>", lambda e: win.destroy())
+    look()
+    return {"win": win, "tree": tv, "vars": v, "state": st, "note": note, "tracks": tracks, "then": then, "look": look}

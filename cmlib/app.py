@@ -26,7 +26,7 @@ from .mirror import (
     split_points,
 )
 from .deck import sd_devices, sd_keypad, sd_sounds
-from .vts import VTS_EXT, vts_copy, vts_models
+from .vts import VTS_EXT, vts_models
 from .link import LINK_EXT, LINK_INBOX, LINK_TO_PEER, link_args, link_safe_name, link_to_peer
 from .peers import (
     LINK_AUDIO,
@@ -167,20 +167,17 @@ def gui():
             importer["add"](files)
             nb.select(imp_page)
         elif target == "vts":
+            if spec.get("direct"):  # nobody accepted it (that computer is ticked): in, and asked here where it's bound
+                return vtube["receive"](files, peer["name"], spec.get("model"), unasked=True)
             if spec.get("model") in [m[0] for m in vts_models(vtube["vars"]["assets"].get() or ".")]:
                 vtube["vars"]["model"].set(spec["model"])  # else the model picked here
             nb.select(vts_page)
-            if spec.get("hotkeys"):  # set up by this PC's own VTube Studio tab: copied, hotkeys, keys (as accepted)
+            if spec.get("hotkeys") and not vtube["asks"]():  # no Stream Deck key to ask about here: just the hotkeys
                 return vtube["auto"](files)
             vtube["add"](files)
-            if spec.get("apply"):  # placed in VTube Studio's backgrounds now (new names: nothing overwritten)
-                bg = Path(vtube["vars"]["assets"].get() or ".") / "Backgrounds"
-                if not (bg.parent / "Live2DModels").is_dir():
-                    raise ValueError("VTube Studio wasn't found on this PC - pick it in the Setup tab")
-                bg.mkdir(exist_ok=True)
-                vts_copy(files, bg)
-                vtube["refresh"]()
-            nb.select(vts_page)
+            if spec.get("apply") or (peer and (Path(vtube["vars"]["assets"].get() or ".") / "Live2DModels").is_dir()):
+                # into VTube Studio now, and asked here where they're bound
+                vtube["receive"](files, peer["name"] if peer else "a linked computer", spec.get("model"))
         elif target == "soundboard":
             nb.select(sd_page)
             if spec.get("sounds"):
@@ -257,12 +254,21 @@ def gui():
     def listing(info):
         """What a linked computer sees when it opens this PC's Stream Deck / VTube Studio (names only, no paths)."""
         out = {"name": peer_name(linker["vars"]["device"].get()), "devices": [], "deck": [], "vts": {}}
+        see = obs["may_see"](info["peer"])
+
+        def key(a):  # one that plays an OBS recording (or a wav made from one) is there, without its name
+            plays = [p for s in sd_sounds(a) if (p := (s.get("Settings") or {}).get("path"))]
+            return {**peer_key(a), **({} if see or not any(obs["private"](p, False) for p in plays) else
+                                      {"title": "(private)", "sounds": []})}
         if editor:
             out["devices"] = [{"name": k, "model": m, "cols": c, "rows": r, "connected": k.startswith("[connected]")}
                               for k, (m, _, c, r) in sd_devices().items()]
             out["deck"] = [{"profile": lb, "grid": list(editor["grid"](lb)), "pages": [
-                {"name": n, "keys": {k: peer_key(a) for k, a in editor["keys"](pf).items() if a}}
+                {"name": n, "keys": {k: key(a) for k, a in editor["keys"](pf).items() if a}}
                 for n, pf in editor["pages"](lb)]} for lb in editor["profiles"]()]
+            of = {did: k for k, (_, did, _, _) in sd_devices().items()}  # which deck each profile is for, by name
+            for p in out["deck"]:
+                p["device"] = of.get(editor["device"](p["profile"]), "")
         a = vtube["vars"]["assets"].get()
         if a and Path(a).is_dir():
             out["vts"] = {"models": [m[0] for m in vts_models(a)], "model": vtube["vars"]["model"].get(),
@@ -293,6 +299,9 @@ def gui():
             except (ValueError, OSError) as e:
                 res["refused"][k] = str(e)
                 continue
+            if any(map(obs["private"], pk["sounds"])) and not obs["may_see"](info["peer"]):
+                res["refused"][k] = "it plays an OBS recording, and this computer may not control OBS there"
+                continue
             res["actions"][k], res["pages"][k] = pk["action"], pk["pages"]
             res["sounds"][k] = [num(f) for f in pk["sounds"]]
             res["icons"][k] = {r: num(f) for r, f in pk["icons"].items()}
@@ -311,12 +320,16 @@ def gui():
                 if recorder["vars"]["folder"].get().strip() else [],
                 "Received files": library_files(LINK_INBOX / "Received", LINK_EXT),
                 "VTube Studio backgrounds": library_files(Path(assets) / "Backgrounds", VTS_EXT) if assets else [],
-                "Sounds on Stream Deck keys": keys, "Music playlists": music["songs"]()}
+                "Sounds on Stream Deck keys": keys, "Music playlists": music["songs"](),
+                "OBS recordings": obs["recorded"]()}
 
     def library(info):
         """The same, offered to a linked computer: names and sizes; each file it may fetch for a while."""
         srv, out = linker["state"]["server"], {}
+        see = obs["may_see"](info["peer"])  # OBS recordings, and wavs made from them, in whichever list they'd be
         for g, paths in mine().items():
+            if not see:
+                paths = [] if g == "OBS recordings" else [p for p in paths if not obs["private"](p)]
             got = []
             for _, f, ok in library_items({g: paths}):
                 try:
@@ -332,11 +345,13 @@ def gui():
         if target == "vts" and spec.get("hotkeys"):
             have = [m[0] for m in vts_models(vtube["vars"]["assets"].get() or ".")]
             model = spec.get("model") if spec.get("model") in have else vtube["vars"]["model"].get()
-            v = vtube["vars"]
-            return [f"Here: hotkeys on the model '{model or '(none picked - it will fail)'}'" + (
-                f"; Stream Deck keys on {v['prof'].get().replace('[connected] ', '')} / {v['page'].get()}" + (
-                    f", in folders of {v['per'].get()} named '{v['title'].get()}'" if v["folders"].get() else "") +
-                " (the keys picked in its VTube Studio tab, else the first free one)" if editor else "") + "."]
+            if vtube["asks"]():
+                return [f"Here: hotkeys on the model '{model}' and the Stream Deck key, both picked in that window - "
+                        "nothing is made or closed before Bind."]
+            if model not in have:
+                return ["Here: no VTube Studio model is picked on this PC, so this will fail."]
+            return [f"Here: there's no Stream Deck key to ask about, so a hotkey each on the model '{model}' is made when "
+                    "you accept - VTube Studio is closed for a moment and reopened if it's running (a backup first)."]
         if target == "soundboard" and spec.get("install"):
             return [f"Here: for the Stream Deck '{sd_save.device()}' (picked in the Stream Deck soundboard tab)."]
         return []
@@ -346,7 +361,8 @@ def gui():
         nb.select(pg)
         if tab in bars:
             bars[tab]["who"].set(peer["name"])
-    provide = {"browse": listing, "fetch": fetch, "library": library, "mine": mine, "here": here, "jump": [
+    provide = {"browse": listing, "fetch": fetch, "library": library, "mine": mine, "here": here,
+               "room": vtube["room"], "open": lambda pr, what: open_there(pr, what), "jump": [
         ("Stream Deck editor with it", lambda pr: (jump("editor", ed_page, pr), open_deck(pr))),
         ("Key mover with it", lambda pr: (jump("mover", mv_page, pr), open_deck(pr))),
         ("VTube Studio with it", lambda pr: (jump("vts", vts_page, pr), open_vts(pr))),
@@ -354,7 +370,9 @@ def gui():
         ("Recorder: send there", lambda pr: jump("recorder", rec_page, pr))]}
     linker = link_tab(link_page, cfg, deliver, provide, home=peers_page)
     hub = linker["hub"]
-    obs = obs_tab(obs_page, cfg, hub, music, lambda: [Path(s["path"]) for s in list(sd_save.sounds)])
+    obs = obs_tab(obs_page, cfg, hub, music, lambda: [Path(s["path"]) for s in list(sd_save.sounds)], editor, made, lambda: [
+        recorder["vars"]["folder"].get().strip(), out_var.get().strip(), LINK_INBOX,
+        vtube["vars"]["assets"].get() and Path(vtube["vars"]["assets"].get()) / "Backgrounds"])
     provide["obs"] = obs["remote"]  # a linked computer's OBS commands (only if it may)
     phones = remote_tab(phone_page, cfg, {"music": music, "obs": obs, "recorder": recorder, "sound": sd_save,
                                           "editor": editor, "name": lambda: linker["vars"]["device"].get()})
@@ -567,6 +585,8 @@ def gui():
             if not ans:
                 jobs = [j for j in jobs if not j[4].exists()]
         done, failed = 0, []
+        obs["mark"]([d for j in jobs if obs["private"](j[0])  # made from an OBS recording: as private (before it's there)
+                     for d in (j[4], j[4].with_suffix(".mkv"), j[4].with_suffix(".flac"))])
         for i, (src, info, ch, target, dst, start, secs) in enumerate(jobs, 1):
             busy(f"Writing {i}/{len(jobs)}: {dst.name}")
             try:
@@ -693,17 +713,30 @@ def gui():
             raise ValueError(what)
         return x
 
-    def open_deck(peer):
+    def open_there(peer, what):
+        """Something picked in the Linked computers tab (What's on it): its tool, pointed at it."""
+        kind, name = what
+        if kind in ("deck", "profile"):
+            open_deck(peer, **{"device" if kind == "deck" else "profile": name})
+        elif kind in ("model", "background"):
+            open_vts(peer, name if kind == "model" else "")
+        elif kind in ("scene", "audio", "media"):
+            nb.select(obs_page)
+            obs["control"](peer)
+        else:
+            ui_library(root, hub, LINK_EXT, f"Files from {peer['name']}", source=peer["name"], query=name)
+
+    def open_deck(peer, device="", profile=""):
         hub["act"](peer, "opening its Stream Deck...")
         hub["run"](lambda: peer_browse(peer, hub["me"](), port=None), lambda r: hub["act"](peer, f"couldn't open it: {r}")
                    if isinstance(r, Exception) else (hub["act"](peer, "Stream Deck open"),
-                                                     ui_remote_deck(root, hub, peer, r, editor)))
+                                                     ui_remote_deck(root, hub, peer, r, editor, device, profile)))
 
-    def open_vts(peer):
+    def open_vts(peer, model=""):
         hub["act"](peer, "opening its VTube Studio...")
         hub["run"](lambda: peer_browse(peer, hub["me"]()), lambda r: hub["act"](peer, f"couldn't open it: {r}")
                    if isinstance(r, Exception) else (hub["act"](peer, "VTube Studio open"),
-                                                     ui_remote_vts(root, hub, peer, r)))
+                                                     ui_remote_vts(root, hub, peer, r, model)))
 
     def recordings():
         picked = ui_library(rec_page, hub, (".mp4",), "Recordings to send")
@@ -741,7 +774,7 @@ def gui():
     ttk.Checkbutton(bars["soundboard"]["bar"], text="install it there", variable=sb_install).pack(
         side="left", padx=(6, 0), before=bars["soundboard"]["note"])
     vts_setup = tk.BooleanVar(value=False)
-    ttk.Checkbutton(bars["vts"]["bar"], text="set them up there (hotkeys, keys)", variable=vts_setup).pack(
+    ttk.Checkbutton(bars["vts"]["bar"], text="set them up there (it asks there)", variable=vts_setup).pack(
         side="left", padx=(6, 0), before=bars["vts"]["note"])
     # right-click "Send to <linked PC>" on the tabs' file lists: the selected files, with that tab's proposal
     def sb_picked():

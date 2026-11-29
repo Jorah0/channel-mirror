@@ -92,7 +92,7 @@ png(b_prof / "FOLD1" / "Images" / "S.png")
 }}]}))
 sendto_dir = tmp / "send to"  # what Explorer's Send to > Channel Mirror (linked computers) hands over: two sounds
 sendto_dir.mkdir()
-cm.SD_DIR, cm.SD_BACKUPS = tmp / "B_SD", tmp / "B_backups"
+cm.SD_DIR, cm.SD_BACKUPS, cm.OBS_DIR = tmp / "B_SD", tmp / "B_backups", tmp / "B_obs"
 b_vts = make_vts(tmp / "B_VTS", "Fox")
 cm.VTS_ASSETS, cm.vts_assets = b_vts, lambda: []
 pushed = []
@@ -362,7 +362,10 @@ def tour():
         assert v["model"].get() == "Wolf"
         v["add"]([bg])
         a_answers(True)
+        n0 = len([x for x in a_log() if "answered" in x])
         v["send"]()
+        # this send's own answer (the file is there from the one before it), so nothing of it runs into the recording below
+        wait(lambda: len([x for x in a_log() if "answered" in x]) > n0, 30, "answered on PC-A")
         wait(lambda: (work / "A_VTS" / "StreamingAssets" / "Backgrounds" / "b stars.png").exists(), 30, "bg on PC-A")
         print("PC-A's VTube Studio backgrounds ok")
 
@@ -517,23 +520,30 @@ def tour():
         inst.invoke()
         print(f"soundboard installed into PC-A's Stream Deck as '{name}' once accepted there")
 
-        # VTube Studio backgrounds with "set them up there": PC-A's own VTube Studio tab copies them, makes the
-        # hotkeys (its model Wolf; VTube Studio open there: closed, backed up, reopened) and a Stream Deck key each
+        # VTube Studio backgrounds with "set them up there": accepted, then PC-A asks where to bind them. Nothing is
+        # closed or made before someone there clicks a key and Bind: then the hotkeys (its model Wolf; VTube Studio
+        # open there: closed, backed up, reopened) and the key
         (work / "a_vts_running").write_text("1")
         vs = next(x for x in walk(bar["VTube Studio backgrounds"]["bar"]) if isinstance(x, ttk.Checkbutton))
         vs.invoke()
-        prop = send_from("VTube Studio backgrounds", False, [], "close and reopen VTube Studio")
-        assert any(x.startswith("Here: hotkeys on the model 'Wolf'; Stream Deck keys on A-Main") and "/ Page 1" in x
-                   for x in prop["lines"]), prop["lines"]  # Fox isn't on PC-A: its own model, named
         wolf = work / "A_VTS" / "StreamingAssets" / "Live2DModels" / "Wolf" / "Wolf.vtube.json"
-        wait(lambda: json.loads(wolf.read_text(encoding="utf-8-sig")).get("Hotkeys"), 30, "hotkeys on PC-A's model")
-        wait(lambda: any(v_.endswith("|Trigger Hotkey") for v_ in a_keys().values()), 20, "its Stream Deck key")
+        hk0, keys0 = json.loads(wolf.read_text(encoding="utf-8-sig")).get("Hotkeys"), a_keys()
+        prop = send_from("VTube Studio backgrounds", False, [], "asks where to bind")
+        assert any(x.startswith("Here: ") and "'Wolf'" in x and "before Bind" in x
+                   for x in prop["lines"]), prop["lines"]  # Fox isn't on PC-A: its own model, named
+        time.sleep(1.0)
+        assert json.loads(wolf.read_text(encoding="utf-8-sig")).get("Hotkeys") == hk0 and a_keys() == keys0
+        assert (work / "a_vts_running").exists()  # still open there: nothing closed by Accept
+        (work / "a_bind").write_text("4,1")
+        wait(lambda: len(json.loads(wolf.read_text(encoding="utf-8-sig")).get("Hotkeys") or []) > len(hk0 or []), 30,
+             "hotkeys on PC-A's model")
+        wait(lambda: a_keys().get("4,1", "").startswith("Backgrounds|"), 20, "its folder on the clicked key")
         launched = [x["launched"] for x in a_log() if "launched" in x]
         assert any("taskkill" in str(x) for x in launched) and any("steam://" in str(x) for x in launched), launched
         assert list((work / "A_VTS backups").glob("Wolf *.vtube.json"))  # the model file backed up first
         vs.invoke()
         print("VTube Studio set up there:", len(json.loads(wolf.read_text(encoding="utf-8-sig"))["Hotkeys"]),
-              "hotkey(s) on Wolf, a Stream Deck key, VTube Studio closed / backed up / reopened on PC-A")
+              "hotkey(s) on Wolf, the clicked key, VTube Studio closed / backed up / reopened on PC-A, only after Bind")
 
         # more than 200 files: sent in batches of 200, each accepted there on its own
         many = tmp / "many"

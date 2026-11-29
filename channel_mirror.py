@@ -7,6 +7,37 @@ reads the command line. Every name of every part is also available here as chann
 import sys
 import types
 
+
+def need_numpy():
+    """Run from source without numpy (the exe has it inside): pip installs it once, for this Python / venv."""
+    import importlib.util
+    if importlib.util.find_spec("numpy"):
+        return
+    import importlib
+    import site
+    import subprocess
+    venv = sys.prefix != sys.base_prefix  # a venv has no per-user site-packages
+    print("Channel Mirror needs numpy - installing it (once)...", file=sys.stderr)
+    try:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "numpy"] + ([] if venv else ["--user"]),
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.CalledProcessError):
+        why = "Channel Mirror couldn't install numpy. Install it yourself:  python -m pip install numpy"
+        if sys.stderr is None:  # pythonw: no console to say it in
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None, why, "Channel Mirror", 0x10)
+            except (AttributeError, OSError):
+                pass
+        sys.exit(why)
+    if not venv:  # a per-user folder made just now isn't on sys.path yet
+        site.addsitedir(site.getusersitepackages())
+    importlib.invalidate_caches()
+
+
+if not getattr(sys, "frozen", False):
+    need_numpy()
+
 # every part, in load order (the tabs build on the parts above them)
 import cmlib.core
 import cmlib.install

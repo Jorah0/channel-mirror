@@ -1407,6 +1407,7 @@ def sd_editor_tab(page, cfg, made=()):
             # shared with the Import to folders and Key mover tabs (one set of unsent edits, one undo)
             "profiles": lambda: list(labels_), "pages": profile_pages, "keys": page_keys, "change": change,
             "grid": lambda label: grids.get(profs[label][1].get("Device", {}).get("UUID", ""), (5, 3)),
+            "device": lambda label: profs[label][1].get("Device", {}).get("UUID", ""),
             "folder": lambda label: profs[label][0], "icons": icons, "page": page_json,
             "undo": lambda: restore("undo", "redo", "Undone."), "listeners": listeners, "hooks": hooks,
             "current": lambda: (prof_v.get(), st["page"]), "status": lambda: status.cget("text"),

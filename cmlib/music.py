@@ -175,6 +175,7 @@ class MusicEngine:
         self.lock, self.sinks, self.on_end = threading.Lock(), {}, on_end
         self.song, self.dec, self.q, self.start, self.done = None, None, None, 0.0, 0
         self.paused, self.volume, self.quit = False, 100, False
+        self.wake = threading.Event()  # play() / set_sink(): the idle stream starts again at once
         threading.Thread(target=self._run, daemon=True).start()
 
     def set_sink(self, name, fn):
@@ -183,6 +184,7 @@ class MusicEngine:
                 self.sinks[name] = fn
             else:
                 self.sinks.pop(name, None)
+        self.wake.set()
 
     def play(self, path, at=0.0, paused=False):
         """Start a song at `at` seconds (whatever was playing stops)."""
@@ -191,6 +193,11 @@ class MusicEngine:
             self._kill()
             self.song, self.dec, self.q, self.start, self.done, self.paused = Path(path), p, q, float(at), 0, paused
         reader.start()
+        self.wake.set()
+
+    def _idle(self):
+        """Nothing playing and nobody listening: no stream needed."""
+        return self.q is None and not self.sinks
 
     def seek(self, secs):
         if self.song:
@@ -212,6 +219,7 @@ class MusicEngine:
     def close(self):
         self.quit = True
         self.stop()
+        self.wake.set()
 
     def _kill(self):  # with the lock held
         if self.dec:
@@ -248,8 +256,9 @@ class MusicEngine:
         import time
         t0, n = time.perf_counter(), 0
         while not self.quit:
-            if self.q is None and not self.sinks:  # no song, nobody listening: no 50 Hz of silence all day
-                time.sleep(0.1)
+            if self._idle():  # no 50 Hz of silence all day; play() / set_sink() wake it at once
+                self.wake.wait(1.0)
+                self.wake.clear()  # ponytail: a wake lost here only costs one look at _idle() again
                 t0, n = time.perf_counter(), 0
                 continue
             block = self._block()
@@ -322,6 +331,10 @@ class SoundFeed(MusicEngine):
                 self._end(self.voices[0])
             self.voices.append(v)
         reader.start()
+        self.wake.set()
+
+    def _idle(self):  # its sounds play out even with nobody listening (their ffmpeg ends)
+        return not self.voices and not self.sinks
 
     def playing(self):
         with self.lock:

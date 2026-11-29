@@ -10,6 +10,7 @@ ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import tkinter as tk
 from tkinter import ttk
 import channel_mirror as cm
+cm.OBS_DIR = __import__("pathlib").Path(__file__).parent / "no obs"  # never the real OBS's settings
 
 W, H = int(sys.argv[2]), int(sys.argv[3])
 SCALE = sys.argv[4] if len(sys.argv) > 4 else None

@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+from .core import VIDEO_EXT
 from .link import link_private
 
 
@@ -461,6 +462,70 @@ def obs_put_files(client, files, spec):
             "sceneItemEnabled": True})
         names.append(name)
     return f"{len(names)} new source(s) in '{spec['scene']}': {', '.join(names[:5])}"
+
+
+OBS_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "obs-studio"  # OBS's own settings (only ever read)
+
+
+def videos_dir():
+    """This user's Videos folder, wherever it was moved to."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            return Path(os.path.expandvars(winreg.QueryValueEx(k, "My Video")[0]))
+    except (ImportError, OSError):
+        return Path.home() / "Videos"
+
+
+OBS_VIDEOS = videos_dir()  # where OBS records while no folder is set in a profile
+
+
+def obs_record_dirs(client=None, root=None, videos=None, every=False):
+    """The folders OBS records into that exist here: the one it says itself (connected), then those in its profiles'
+    settings (each profile's own output mode; the Videos folder when it sets none). every = all the folders those
+    settings name, whatever the mode, there or not (an unplugged drive). Nothing is written there."""
+    import configparser
+    found = []
+    if client is not None and client.connected:
+        try:
+            found.append(client.request("GetRecordDirectory").get("recordDirectory"))
+        except (ObsError, OSError, ValueError):
+            pass
+    for f in sorted((Path(root or OBS_DIR) / "basic" / "profiles").glob("*/basic.ini")):
+        ini = configparser.RawConfigParser(strict=False)
+        try:
+            ini.read_string(f.read_text(encoding="utf-8-sig", errors="replace"))
+        except (OSError, configparser.Error):
+            continue
+        get = lambda s, k: ini.get(s, k, fallback="").strip()
+        simple, std, ff = get("SimpleOutput", "FilePath"), get("AdvOut", "RecFilePath"), get("AdvOut", "FFFilePath")
+        used = simple if get("Output", "Mode").lower() != "advanced" else (
+            ff if get("AdvOut", "RecType").lower() == "ffmpeg" else std)
+        found += [used or videos or OBS_VIDEOS, *((simple, std, ff) if every else ())]
+    dirs = []
+    for x in found:
+        x = str(x or "").strip()
+        for p in (Path(x.replace("\\\\", "\\")), Path(x)):  # (its settings double every backslash; or they don't)
+            if x and p.is_absolute() and (every or p.is_dir()):
+                if p not in dirs:
+                    dirs.append(p)
+                break
+    return dirs
+
+
+def obs_recordings(dirs, limit=500):
+    """[(file, when, bytes)] of the videos directly in these folders, newest first."""
+    out = []
+    for d in dirs:
+        try:
+            for f in Path(d).iterdir():
+                if f.suffix.lower() in VIDEO_EXT and f.is_file():
+                    s = f.stat()
+                    out.append((f, s.st_mtime, s.st_size))
+        except OSError:
+            continue
+    return sorted(dict.fromkeys(out), key=lambda x: -x[1])[:limit]
 
 
 class ObsRate:

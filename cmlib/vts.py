@@ -13,6 +13,9 @@ from .deck import sd_uid
 VTS_EXT = (".png", ".jpg", ".jpeg", ".mp4")  # what VTube Studio shows as backgrounds (pictures, mp4 video)
 
 
+VTS_ROOM = (1000, 4 * 1024 ** 3)  # files / bytes a ticked computer may leave here waiting to be bound, unasked
+
+
 VTS_APPID = "1325860"  # VTube Studio on Steam
 
 

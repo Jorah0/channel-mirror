@@ -47,6 +47,7 @@ pg.write_text(json.dumps({"Controllers": [{"Type": "Keypad", "Actions": {}}]}))
 ff, inbox, rec = tmp / "ff", tmp / "inbox", tmp / "rec"
 ff.mkdir()
 cm.SETTINGS = tmp / "settings.json"
+cm.OBS_DIR = tmp / "obs"  # never the real OBS's settings
 cm.SETTINGS.write_text(json.dumps({"theme": "light", "sd_autosend": False, "tab": 9}))  # 9 = Setup, as 2.1 saved it (by number)
 REAL_SD = cm.SD_DIR
 cm.RUN_KEY = r"Software\ChannelMirrorTest\Run"  # start-with-Windows goes here, never the real Run key

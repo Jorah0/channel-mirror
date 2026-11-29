@@ -1,8 +1,8 @@
 """The transcribe tab."""
 import os
-from .core import AUDIO_EXT, VIDEO_EXT
+from .core import AUDIO_EXT, FFMPEG_DIR, VIDEO_EXT, download_ffmpeg
 from .mirror import media_files
-from .ui import ui_empty
+from .ui import ui_background, ui_empty
 from .transcribe import (
     DOC_FORMATS,
     VAD_MODEL,
@@ -179,9 +179,34 @@ def transcribe_tab(page, cfg):
             st["engine"] = whisper_ok()
             engine_l.config(text="" if st["engine"] else
                             "This PC's ffmpeg can't transcribe: it has no whisper filter (it needs ffmpeg 8 or newer, "
-                            "built with whisper). Install a newer ffmpeg (e.g. the gyan.dev \"full\" build), or delete "
-                            "the old one and let Channel Mirror download ffmpeg again, then restart Channel Mirror.")
+                            "built with whisper). Press Start to download one that can (about 105 MB, once).")
         return st["engine"]
+
+    def get_engine():
+        """Download the full ffmpeg build (with whisper) into Channel Mirror's own folder, then start."""
+        if not messagebox.askyesno("Transcribe", "This PC's ffmpeg can't transcribe (it has no whisper filter).\n\n"
+                                   "Download one that can? About 105 MB from gyan.dev's releases on GitHub (the Windows "
+                                   f"build linked from ffmpeg.org), checked, and saved to\n{FFMPEG_DIR}\n\n"
+                                   "This only happens once.", parent=page):
+            return
+        st["busy"] = True
+        show_status("Downloading ffmpeg with whisper (about 105 MB)...")
+
+        def got(res):
+            st["busy"], st["engine"] = False, None
+            if isinstance(res, Exception):
+                show_status()
+                return messagebox.showerror("Transcribe", f"Couldn't download ffmpeg:\n{res}\n\nCheck the internet "
+                                            "connection, stop any music playing, and try again.", parent=page)
+            if engine():
+                return start()
+            import shutil
+            other = shutil.which("ffmpeg")  # another ffmpeg is found first (e.g. one put beside ChannelMirror.exe)
+            engine_l.config(text=f"The downloaded ffmpeg is in {FFMPEG_DIR}, but this one is used first and can't "
+                                 f"transcribe:\n{other}\nRemove or replace it, then restart Channel Mirror.")
+            show_status()
+            messagebox.showerror("Transcribe", engine_l.cget("text"), parent=page)
+        ui_background(page, lambda: download_ffmpeg(lambda m: None), got)
 
     def selected():
         sel = tv.selection() or tv.focus()
@@ -207,7 +232,7 @@ def transcribe_tab(page, cfg):
         if not formats:
             return messagebox.showerror("Transcribe", "Tick at least one kind of document to write.", parent=page)
         if not engine():
-            return messagebox.showerror("Transcribe", engine_l.cget("text"), parent=page)
+            return get_engine()
         name, lang = v["model"].get(), WHISPER_LANGS[v["lang"].get()]
         if name.endswith(".en"):
             if lang not in ("auto", "en"):

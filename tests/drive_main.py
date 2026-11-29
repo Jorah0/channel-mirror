@@ -23,6 +23,7 @@ cfg.pop("obs", None)  # never the user's real OBS (it would connect by itself if
 cfg.pop("link", None)  # nor their linked computers (receiving would write the real Incoming / nonce files)
 cm.LINK_INBOX = tmp / "Incoming"
 cm.SETTINGS = tmp / "settings.json"
+cm.OBS_DIR = tmp / "obs"  # never the real OBS's settings
 cm.SETTINGS.write_text(json.dumps(cfg))
 src = tmp / "song.wav"
 t = np.arange(44100) / 44100

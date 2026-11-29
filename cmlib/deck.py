@@ -546,6 +546,77 @@ def sd_combine(kp, keys, kind, title):
     kp[keys[0]] = sd_wrap(kind, title or kind, plays)
 
 
+def sd_random_list(action):
+    """The actions a Random Action key picks from. Stream Deck keeps them in its first group (a second one, if any, is
+    empty); None for any other layout, which is better left alone."""
+    groups = action.get("Actions") or []
+    if (action.get("UUID") != SD_KINDS["Random Action"] or not isinstance(groups, list) or any(
+            not isinstance(g, dict) or "UUID" in g or not isinstance(g.get("Actions") or [], list) for g in groups)
+            or any(g.get("Actions") for g in groups[1:])):
+        return None
+    return (groups[0].get("Actions") or []) if groups else []
+
+
+def sd_bind(kp, key, acts, cols, rows, inside=None, new="folder", title="Backgrounds", swap=False):
+    """Put actions (background keys, sounds) on one key of a page's key map: into the folder it opens (inside = that
+    page's keys), added to the randomizer it is, onto a sound key (added: it becomes a randomizer; swap: one sound takes
+    its sound's place, its name and settings stay), or - when it's empty - as a "key" each, a new "folder" (as many as
+    they need), on the free keys after it, or a new "random"-izer named title. Ones already in there aren't added again.
+    Returns (how many were added, [(page id, page json)] of the new folders); ValueError when it can't: nothing changed."""
+    a = kp.get(key)
+    spots = [key] + sd_beside({**kp, key: 1}, key, cols, rows)
+    if not a and new == "random":
+        kp[key] = sd_wrap("Random Action", title, list(acts))
+        return len(acts), []
+    if not a and new == "key":
+        if len(spots) < len(acts):
+            raise ValueError(f"These need {len(acts)} keys, and this page has {len(spots)} free key(s)")
+        kp.update(zip(spots, acts))
+        return len(acts), []
+    if not a:
+        made = sd_folders(title, acts, cols, rows, taken={sd_title(x) for x in kp.values()
+                                                          if x and x.get("UUID") == SD_FOLDER})
+        if len(spots) < len(made):
+            raise ValueError(f"These need {len(made)} folders, and this page has {len(spots)} free key(s)")
+        kp.update(zip(spots, (fkey for fkey, _, _ in made)))
+        return len(acts), [(pid, pg) for _, pid, pg in made]
+
+    def what(x):  # what an action does: the hotkey it presses, or the file it plays
+        s = (x.get("Settings") or {}) if isinstance(x, dict) else {}
+        return s.get("modelId"), s.get("hotkeyId"), s.get("path")
+
+    def fresh(have):
+        have = {what(x) for x in have}
+        return [x for x in acts if what(x) not in have]
+    if a.get("UUID") == SD_FOLDER:
+        if inside is None:
+            raise ValueError("That folder's page isn't on this PC")
+        put, free = fresh(inside.values()), sd_free(inside, cols, rows)
+        if len(free) < len(put):
+            raise ValueError(f"That folder has {len(free)} free key(s), and these need {len(put)}")
+        inside.update(zip(free, put))
+        return len(put), []
+    if a.get("UUID") == SD_PLAY and all(x.get("UUID") == SD_PLAY for x in acts):
+        if swap and len(acts) != 1:
+            raise ValueError("Only one sound can take the place of a key's sound - add them to it instead")
+        put = fresh([a])
+        if put and swap:
+            a["Settings"] = {**(a.get("Settings") or {}), "path": put[0]["Settings"]["path"]}
+        elif put:
+            kp[key] = sd_add_sounds(a, put)
+        return len(put), []
+    if a.get("UUID") != SD_KINDS["Random Action"]:
+        raise ValueError("That key does something else - pick a folder, a randomizer or an empty key")
+    have = sd_random_list(a)
+    if have is None:
+        raise ValueError("That randomizer is laid out in a way Channel Mirror doesn't know, so it's left as it is")
+    put = fresh(have)
+    if put:
+        a["Actions"] = a.get("Actions") or [{}]
+        a["Actions"][0]["Actions"] = have + put
+    return len(put), []
+
+
 def sd_split(kp, key, cols, rows):
     """A Multi / Random / Key Logic key's sounds become single keys: the first stays, the rest take free keys."""
     plays = sd_sounds(kp.get(key))

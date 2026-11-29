@@ -101,7 +101,8 @@ class App:
         cm.SETTINGS.write_text(json.dumps({"sd_autosend": False, "theme": "light", "close_to_taskbar": False, **(settings or {})}))
         for name, sub in (("SD_DIR", "StreamDeck"), ("SD_BACKUPS", "Stream Deck backups"),
                           ("SD_OUT", "Stream Deck profiles"), ("VTS_ASSETS", "VTube Studio"),
-                          ("VTS_BACKUPS", "VTube Studio backups"), ("LINK_INBOX", "Incoming")):
+                          ("VTS_BACKUPS", "VTube Studio backups"), ("LINK_INBOX", "Incoming"),
+                          ("OBS_DIR", "obs-studio"), ("OBS_VIDEOS", "Videos")):
             setattr(cm, name, t / sub)
         cm.SD_EXE = t / "no Stream Deck.exe"
         cm.MUSIC_NOW = t / "Now playing.txt"

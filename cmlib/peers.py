@@ -514,6 +514,12 @@ class LinkServer:
             self.offers[token] = (Path(path), time.time() + secs, peer)
         return token
 
+    def revoke(self, peer):
+        """What was offered to this linked computer stops working now (and nothing is answered it from memory)."""
+        with self.lock:
+            self.offers = {k: o for k, o in self.offers.items() if o[2] != peer}
+            self.reads = {k: r for k, r in self.reads.items() if k[0] != peer}
+
     def stop(self):
         """Stop listening; whatever arrived and wasn't accepted is deleted."""
         self.httpd.shutdown()
@@ -956,6 +962,46 @@ def library_items(groups, exts=None, query=""):
     return out
 
 
+PEER_KINDS = ("Everything", "Stream Decks", "VTube Studio", "OBS", "Files")
+
+
+def peer_rows(listing=None, obs=None, files=None, kind="Everything", query=""):
+    """What a linked computer has, as rows to show and pick from: [(group, name, details, (what it is, its exact name))]
+    from its listing (peer_browse), OBS state (peer_obs) and files (peer_library) - only that kind, and only where the
+    name or details hold the search. Anything in an answer that isn't what it should be is left out."""
+    rows, show = [], lambda x: peer_name(x, 200)
+    dicts = lambda x: [d for d in x if isinstance(d, dict)] if isinstance(x, list) else []
+    texts = lambda x: [t for t in x if isinstance(t, str) and t.strip()] if isinstance(x, list) else []
+    num = lambda x: min(max(x, 0), 10 ** 15) if isinstance(x, int) and not isinstance(x, bool) else 0
+    part = lambda d, k: d.get(k) if isinstance(d, dict) else None
+    for d in dicts(part(listing, "devices")):
+        if isinstance(d.get("name"), str):
+            rows.append(("Stream Decks", d["name"], f"Stream Deck, {num(d.get('cols'))} x {num(d.get('rows'))} keys" + (
+                ", plugged in" if d.get("connected") is True else ""), ("deck", d["name"])))
+    for p in dicts(part(listing, "deck")):
+        if isinstance(p.get("profile"), str):
+            pages = dicts(p.get("pages"))
+            n = sum(len(g["keys"]) for g in pages if isinstance(g.get("keys"), dict))
+            rows.append(("Stream Decks", p["profile"], f"profile, {len(pages)} page(s), {n} key(s)" + (
+                f", on {p['device']}" if isinstance(p.get("device"), str) and p["device"] else ""), ("profile", p["profile"])))
+    v = part(listing, "vts")
+    rows += [("VTube Studio", m, "model" + (", picked there" if m == part(v, "model") else ""), ("model", m))
+             for m in texts(part(v, "models"))]
+    rows += [("VTube Studio", b, "background", ("background", b)) for b in texts(part(v, "backgrounds"))]
+    rows += [("OBS", s, "scene" + (", on air" if s == part(obs, "scene") else ""), ("scene", s))
+             for s in texts(part(obs, "scenes"))]
+    rows += [("OBS", i["name"], f"audio, {'muted' if i.get('muted') is True else str(num(i.get('volume'))) + '%'}",
+              ("audio", i["name"])) for i in dicts(part(obs, "inputs")) if isinstance(i.get("name"), str)]
+    rows += [("OBS", i["name"], "media source", ("media", i["name"])) for i in dicts(part(obs, "media"))
+             if isinstance(i.get("name"), str)]
+    for g, xs in (files.items() if isinstance(files, dict) else ()):
+        rows += [("Files", x["name"], f"{g}, {num(x.get('size')) / 1e6:.1f} MB", ("file", x["name"])) for x in dicts(xs)
+                 if isinstance(x.get("name"), str)]
+    q = str(query).strip().lower()
+    out = [(g, show(n), show(t), w) for g, n, t, w in rows if show(n) and (kind == "Everything" or g == kind)]
+    return [r for r in out if not q or q in r[1].lower() or q in r[2].lower()][:2000]  # (a list stays a list)
+
+
 def link_default_target(files):
     """Where files sent to a linked computer go unless chosen otherwise: pictures -> VTube Studio backgrounds, sounds
     -> Import to folders, mp4s (recordings) -> kept as files, other videos -> Channel Mirror."""
@@ -1306,11 +1352,9 @@ def peer_summary(target, spec, files):
     if spec.get("model"):
         out.append(f"VTube Studio model: {spec['model']}" + (" - added to VTube Studio straight away" if
                                                               spec.get("apply") else ""))
-    if spec.get("hotkeys"):
-        out.append("Then this PC's VTube Studio tab sets them up: copied into its Backgrounds, a Change Background "
-                   f"hotkey each on the model {spec.get('model') or 'picked here'} (if this PC has it, else the one "
-                   "picked here) and a Stream Deck key each - it will close and reopen VTube Studio for a moment if "
-                   "it's running (the model file is backed up first).")
+    if target == "vts":
+        out.append("They go into VTube Studio's backgrounds here (nothing there is overwritten); then, with a Stream Deck "
+                   "here, this PC asks where to bind them - a folder or a randomizer.")
     if spec.get("sounds"):
         out.append(f"{len(spec['sounds'])} sound(s) with their keys and playback settings")
     if spec.get("install"):

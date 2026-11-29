@@ -101,19 +101,23 @@ python -m pip install numpy
 
 ### 2.3 ffmpeg and ffprobe
 
-Any of these options works. The app checks in this order: next to the exe, on PATH, then
-`%LOCALAPPDATA%\ChannelMirror\ffmpeg`.
+Any of these options works. The app checks in this order: next to the exe, `%LOCALAPPDATA%\ChannelMirror\ffmpeg`
+(the one it downloads), then PATH.
 
 **Option 0: let the app install it (easiest)**
 
 Just start the app. If ffmpeg isn't found, a **first-time setup** screen (with the app icon) appears instead of
 the main window, offering **Install ffmpeg**. It then:
 
-1. downloads the official Windows build ffmpeg.org links to
-   (`https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip`, about 110 MB) with progress shown;
-2. checks it against the SHA-256 checksum published beside it, and refuses a damaged download;
-3. unpacks only `ffmpeg.exe` and `ffprobe.exe` into `%LOCALAPPDATA%\ChannelMirror\ffmpeg`;
+1. downloads the newest gyan.dev **full** build (the Windows build ffmpeg.org links to; the full one has the whisper
+   filter the Transcribe tab needs) from its GitHub release (`GyanD/codexffmpeg`, `ffmpeg-<version>-full_build-shared.zip`,
+   about 105 MB) with progress shown;
+2. checks it against the SHA-256 GitHub publishes for that file, and refuses a damaged download;
+3. unpacks only `ffmpeg.exe`, `ffprobe.exe` and the DLLs beside them into `%LOCALAPPDATA%\ChannelMirror\ffmpeg`;
 4. opens the main window.
+
+If ffmpeg is already installed but can't transcribe (older than 8, or a build without whisper), the **Transcribe**
+tab offers the same download when you press **Start**; the downloaded copy is then used before the older one.
 
 It only happens once: on later starts, ffmpeg is found there. No admin rights are needed. If the download fails
 (no internet, firewall), the screen says so and offers **Try again**, or install it with one of the options below.
@@ -134,8 +138,9 @@ ffprobe -version
 
 **Option B: portable, next to the exe**
 
-Download a Windows build (e.g. the "release essentials" zip from https://www.gyan.dev/ffmpeg/builds/), and copy
-`bin\ffmpeg.exe` and `bin\ffprobe.exe` into the same folder as `ChannelMirror.exe`. The packaged exe adds its own
+Download a Windows build (e.g. the "release full" build from https://www.gyan.dev/ffmpeg/builds/; "essentials"
+works too but can't transcribe), and copy `bin\ffmpeg.exe` and `bin\ffprobe.exe` into the same folder as
+`ChannelMirror.exe`. The packaged exe adds its own
 folder to the front of PATH at startup, so it finds them there. This only works for the exe, not when running
 from source (from source, they must be on PATH).
 
@@ -483,7 +488,7 @@ Run ─► plan_jobs ─► split_points / clip_seconds ─► out_folder + name
 | `NO_WINDOW` | Stops ffmpeg flashing a console window from the windowed app |
 
 | `FFMPEG_DIR` | `%LOCALAPPDATA%\ChannelMirror\ffmpeg`, where first-time setup puts ffmpeg; always appended to PATH |
-| `FFMPEG_ZIP` | Download URL of the ffmpeg build (its checksum is at the same URL + `.sha256`) |
+| `FFMPEG_RELEASE`, `FFMPEG_ASSET` | GitHub release the ffmpeg build is downloaded from, and which file of it (its SHA-256 comes from the release) |
 | `BUNDLE` | Folder holding `icon.ico` / `icon.png`: the unpacked exe bundle, or the script's folder |
 
 When frozen (running as the exe), the exe's folder is prepended to PATH so a portable ffmpeg beside it is found.
@@ -587,7 +592,7 @@ Development conventions:
 | First-time setup screen appears | ffmpeg wasn't found. Click **Install ffmpeg**, or install it yourself (section 2.3). |
 | Setup says "Couldn't install ffmpeg" | No internet / blocked by a firewall or proxy, or the download was damaged. Click **Try again**, or use `winget install Gyan.FFmpeg` and open a new terminal / sign out and in, or put `ffmpeg.exe` + `ffprobe.exe` next to the exe. |
 | Want to re-run first-time setup | Delete `%LOCALAPPDATA%\ChannelMirror\ffmpeg` (and make sure no other ffmpeg is on PATH). |
-| `ModuleNotFoundError: No module named 'numpy'` | `python -m pip install numpy` (into the same Python / venv you run with). |
+| `ModuleNotFoundError: No module named 'numpy'` / "Couldn't install numpy" | Run from source, the app installs numpy itself on first start; if that fails (no pip, no internet): `python -m pip install numpy` (into the same Python / venv you run with). |
 | `No module named 'tkinter'` / `_tkinter` | Re-run the Python installer → Modify → tick **tcl/tk and IDLE**. |
 | `pythonw` does nothing / window closes instantly | Run `python channel_mirror.py` instead to see the error in the console. |
 | `.\build.ps1 cannot be loaded ... running scripts is disabled` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or `powershell -ExecutionPolicy Bypass -File .\build.ps1`. |

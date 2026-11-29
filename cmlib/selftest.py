@@ -12,6 +12,7 @@ from .install import install, installed, shortcut_paths, uninstall
 from .mirror import (
     OUT_SUBDIR,
     analyze,
+    audio_tracks,
     clean_name,
     clip_seconds,
     media_files,
@@ -26,6 +27,7 @@ from .mirror import (
     route,
     sound_folders,
     split_points,
+    to_wav,
 )
 from .deck import (
     SD_BACKUPS,
@@ -42,6 +44,8 @@ from .deck import (
     _win_outputs,
     sd_add_sounds,
     sd_beside,
+    sd_bind,
+    sd_random_list,
     sd_clone_folders,
     sd_folder_map,
     sd_combine,
@@ -147,6 +151,7 @@ from .peers import (
     peer_put_ops,
     peer_renew,
     peer_result,
+    peer_rows,
     peer_send,
     peer_sign,
     peer_summary,
@@ -172,6 +177,8 @@ from .music import (
 from .ui import UI_DARK, UI_LIGHT
 from .ui_link import peer_batches
 from .obs import (
+    obs_record_dirs,
+    obs_recordings,
     ObsClient,
     ObsError,
     ObsRate,
@@ -591,18 +598,35 @@ def selftest():
             out = route(gap, Path(d) / f"part{start}.wav", ginfo, 0, "both", "same", secs, start=start)
             assert abs(analyze(out)[0]["duration"] - want) < 0.01, (start, analyze(out)[0]["duration"])
 
-        # first-run ffmpeg install: unpacks the two exes from a checksum-verified zip, refuses a damaged one
+        # first-run ffmpeg install: unpacks the two exes (+ the DLLs of a shared build) from a checksum-verified zip,
+        # refuses a damaged one; with no url: the newest full build (the one with whisper) from the GitHub release
         import hashlib
         import zipfile
         z = Path(d) / "ff.zip"
         with zipfile.ZipFile(z, "w") as zf:
             zf.writestr("ffmpeg-x/bin/ffmpeg.exe", "A"), zf.writestr("ffmpeg-x/bin/ffprobe.exe", "B")
+            zf.writestr("ffmpeg-x/bin/avcodec-62.dll", "C"), zf.writestr("ffmpeg-x/bin/ffplay.exe", "D")
+            zf.writestr("ffmpeg-x/bin/..\\evil.dll", "E")  # a name that would land outside dest: skipped
         good = hashlib.sha256(z.read_bytes()).hexdigest()
         sha = Path(d) / "ff.zip.sha256"
         sha.write_text(good + "  ff.zip\n")
         dest = Path(d) / "ffdl"
         download_ffmpeg(lambda m: None, z.as_uri(), dest)
         assert (dest / "ffmpeg.exe").read_text() == "A" and (dest / "ffprobe.exe").read_text() == "B"
+        assert (dest / "avcodec-62.dll").read_text() == "C" and not (dest / "ffplay.exe").exists()
+        assert not (Path(d) / "evil.dll").exists() and not list(dest.glob("*.part"))
+        rel = Path(d) / "release.json"
+        asset = lambda name, digest: {"name": name, "browser_download_url": z.as_uri(), "digest": "sha256:" + digest}
+        rel.write_text(json.dumps({"assets": [asset("ffmpeg-9.1-essentials_build.zip", "1" * 64),
+                                              asset("ffmpeg-9.1-full_build-shared.zip", good)]}))
+        download_ffmpeg(lambda m: None, dest=Path(d) / "ffdl2", release=rel.as_uri())
+        assert (Path(d) / "ffdl2" / "avcodec-62.dll").exists()
+        rel.write_text(json.dumps({"assets": [asset("ffmpeg-9.1-full_build-shared.zip", "0" * 64)]}))
+        try:
+            download_ffmpeg(lambda m: None, dest=Path(d) / "bad2", release=rel.as_uri())
+            raise AssertionError("a download not matching the release's sha256 was accepted")
+        except RuntimeError:
+            assert not (Path(d) / "bad2").exists()
         sha.write_text("0" * 64)
         try:
             download_ffmpeg(lambda m: None, z.as_uri(), Path(d) / "bad")
@@ -902,6 +926,161 @@ def selftest():
         vkey = sd_vts_key("m" * 32, ids["Room 2"], "Room 2")
         assert vkey["UUID"] == SD_VTS_HOTKEY and vkey["Settings"] == {
             "modelId": "m" * 32, "hotkeyId": ids["Room 2"], "showName": True} and sd_title(vkey) == "Room 2"
+        # background keys bound to a key that's there: a randomizer (as Stream Deck lays them out: every action in the
+        # first group, a second one empty), a folder, or a new one of either on an empty key; never twice, never half
+        def binding():  # (its own names: this function's others are used further down)
+            bk = [sd_vts_key("m" * 32, n * 32, n.upper()) for n in "abc"]
+            titles = lambda acts: [sd_title(x) for x in acts]
+            for tail in ([], [{"Actions": []}], [{"Actions": None}], [{}]):
+                rnd = dict(sd_wrap("Random Action", "Bgs", [bk[0]]), State=0)
+                rnd["Actions"] += copy.deepcopy(tail)
+                kp = {"1,0": rnd}
+                assert titles(sd_random_list(rnd)) == ["A"], tail
+                assert sd_bind(kp, "1,0", copy.deepcopy(bk), 3, 2) == (2, [])  # A is in it already
+                assert titles(rnd["Actions"][0]["Actions"]) == ["A", "B", "C"] and rnd["Actions"][1:] == tail, rnd["Actions"]
+                assert sd_bind(kp, "1,0", copy.deepcopy(bk), 3, 2) == (0, []) and sd_title(rnd) == "Bgs"  # again: nothing
+            for empty in (None, [], [{"Actions": []}], [{"Actions": None}]):  # a randomizer with nothing in it yet
+                kp = {"0,0": dict(sd_wrap("Random Action", "E", []), Actions=copy.deepcopy(empty))}
+                assert sd_bind(kp, "0,0", copy.deepcopy(bk), 3, 2) == (3, [])
+                assert titles(kp["0,0"]["Actions"][0]["Actions"]) == ["A", "B", "C"], (empty, kp)
+            fold, fpid, fpage, _ = sd_folder("Scenes", [copy.deepcopy(bk[0])], 3, 2)
+            inside = sd_keypad(fpage)
+            kp = {"0,0": fold, "1,0": sd_stop_key(), "2,0": None}
+            assert sd_bind(kp, "0,0", copy.deepcopy(bk), 3, 2, inside) == (2, [])
+            assert titles(inside[k] for k in ("1,0", "2,0", "0,1")) == ["A", "B", "C"] and inside["0,0"]["UUID"] == SD_PARENT
+            # an empty key (saved as null too): a new folder - as many as they need, the next ones beside it - or a randomizer
+            seven = [sd_vts_key("m" * 32, str(n) * 32, f"B{n}") for n in range(7)]
+            n, made = sd_bind(kp, "2,0", copy.deepcopy(seven), 3, 2, title="Scenes")
+            assert n == 7 and titles([kp["2,0"], kp["0,1"]]) == ["Scenes 2", "Scenes 3"], kp  # 5 to a folder; names not reused
+            assert [pid for pid, _ in made] == [kp[k]["Settings"]["ProfileUUID"] for k in ("2,0", "0,1")]
+            assert [sum(a["UUID"] == SD_VTS_HOTKEY for a in sd_keypad(pg).values()) for _, pg in made] == [5, 2]
+            assert sd_bind(kp, "1,1", copy.deepcopy(bk), 3, 2, new="random", title="Any") == (3, [])
+            assert kp["1,1"]["UUID"] == SD_KINDS["Random Action"] and titles(sd_random_list(kp["1,1"])) == ["A", "B", "C"]
+            # refused, with nothing changed
+            odd = lambda acts: dict(sd_wrap("Random Action", "X", []), Actions=acts)
+            for key, a, acts, ins, why in (
+                    ("0,0", fold, seven, inside, "free key"), ("0,0", fold, bk, None, "isn't on this PC"),
+                    ("0,0", sd_stop_key(), bk, None, "something else"),
+                    ("0,0", sd_wrap("Multi Action", "M", [bk[0]]), bk, None, "something else"),
+                    ("0,0", odd([{"Actions": [bk[0]]}, {"Actions": [bk[1]]}]), bk, None, "laid out"),  # two groups in use
+                    ("0,0", odd([bk[0], bk[1]]), bk, None, "laid out"), ("0,0", odd({"a": 1}), bk, None, "laid out"),
+                    ("0,0", odd(["x"]), bk, None, "laid out"), ("0,0", odd([{"Actions": "x"}]), bk, None, "laid out")):
+                kp = {"0,0": copy.deepcopy(a)}
+                was, ins = copy.deepcopy(kp), copy.deepcopy(ins)
+                was_in = copy.deepcopy(ins)
+                try:
+                    sd_bind(kp, key, copy.deepcopy(acts), 3, 2, ins)
+                    raise AssertionError(f"bound: {why}")
+                except ValueError as e:
+                    assert why in str(e), (why, e)
+                assert kp == was and ins == was_in, why
+            full = {f"{c},{r}": sd_stop_key() for c in range(3) for r in range(2) if (c, r) != (2, 1)}
+            was = copy.deepcopy(full)
+            try:
+                sd_bind(full, "2,1", copy.deepcopy(seven), 3, 2)  # needs two folders: room for one
+                raise AssertionError("bound half of them")
+            except ValueError as e:
+                assert "free key" in str(e) and full == was, e
+            # sounds too: on a sound key (added: it becomes a randomizer; or its sound swapped), a key each, in a folder
+            wav = [sd_play(f"C:/w{n}.wav", f"W{n}") for n in range(3)]
+            snd = sd_play("C:/old.wav", "Old", volume=40)
+            kp = {"0,0": copy.deepcopy(snd)}
+            assert sd_bind(kp, "0,0", copy.deepcopy(wav[:1]), 3, 2, swap=True) == (1, [])
+            assert kp["0,0"]["Settings"]["path"] == "C:/w0.wav" and kp["0,0"]["Settings"]["volume"] == 40
+            assert kp["0,0"]["UUID"] == SD_PLAY and sd_title(kp["0,0"]) == "Old"  # its name and settings stay
+            kp = {"0,0": copy.deepcopy(snd)}
+            assert sd_bind(kp, "0,0", copy.deepcopy(wav), 3, 2) == (3, [])
+            assert titles(sd_random_list(kp["0,0"])) == ["Old", "W0", "W1", "W2"] and sd_title(kp["0,0"]) == "Old"
+            assert sd_bind(kp, "0,0", copy.deepcopy(wav), 3, 2) == (0, [])  # again: the same files aren't added twice
+            kp = {"0,0": sd_stop_key()}
+            assert sd_bind(kp, "1,0", copy.deepcopy(wav), 3, 2, new="key") == (3, [])
+            assert titles(kp[k] for k in ("1,0", "2,0", "0,1")) == ["W0", "W1", "W2"]
+            for a, acts, kw, why in ((snd, wav, {"swap": True}, "one"), (snd, bk, {}, "something else"),
+                                     (None, wav * 3, {"new": "key"}, "free key")):
+                kp = {"0,0": copy.deepcopy(a)} if a else {"0,0": None}
+                was = copy.deepcopy(kp)
+                try:
+                    sd_bind(kp, "0,0", copy.deepcopy(acts), 3, 2, **kw)
+                    raise AssertionError(f"bound: {why}")
+                except ValueError as e:
+                    assert why in str(e) and kp == was, (why, e)
+        binding()
+
+        def recorded():  # OBS's recording folders and recordings, and their sound as wav
+            root, vid = Path(d) / "obs-studio", Path(d) / "obs videos"
+            for n, ini in (("One", "[Output]\nMode=Advanced\n[SimpleOutput]\nFilePath={0}/simple\n"
+                                   "[AdvOut]\nRecFilePath={0}/adv\n"),
+                           ("Two", "[Output]\nMode=Simple\n[SimpleOutput]\nFilePath={1}\n"), ("Bad", "\x00not an ini = [")):
+                p = root / "basic" / "profiles" / n / "basic.ini"
+                p.parent.mkdir(parents=True)
+                p.write_text(ini.format(vid.as_posix(), str(vid / "two").replace("\\", "\\\\")), encoding="utf-8-sig")
+            for n in ("adv", "two", "simple", "live"):
+                (vid / n).mkdir(parents=True)
+            live = type("C", (), {"connected": True, "request": lambda self, t, *a: {"recordDirectory": str(vid / "live")}})()
+            assert obs_record_dirs(None, root) == [vid / "adv", vid / "two"]  # the mode each profile uses
+            assert obs_record_dirs(live, root) == [vid / "live", vid / "adv", vid / "two"]  # OBS's own answer first
+            bad = type("C", (), {"connected": True, "request": lambda self, t, *a: (_ for _ in ()).throw(OSError("x"))})()
+            assert obs_record_dirs(bad, root) == [vid / "adv", vid / "two"] and obs_record_dirs(None, root / "no") == []
+            # where a profile sets no folder OBS uses the Videos folder, and its FFmpeg output has one of its own; every =
+            # all its settings name, whatever the mode, there or not (an unplugged drive)
+            more = Path(d) / "obs more"
+            for n in ("ff", "Videos"):
+                (vid / n).mkdir()
+            for n, ini in (("Ff", "[Output]\nMode=Advanced\n[AdvOut]\nRecType=FFmpeg\nRecFilePath={0}/adv\nFFFilePath={0}/ff\n"
+                                  "[SimpleOutput]\nFilePath={0}/unplugged\n"), ("New", "[Output]\nMode=Simple\n")):
+                p = more / "basic" / "profiles" / n / "basic.ini"
+                p.parent.mkdir(parents=True)
+                p.write_text(ini.format(vid.as_posix()), encoding="utf-8-sig")
+            assert obs_record_dirs(None, more, vid / "Videos") == [vid / "ff", vid / "Videos"]
+            assert set(obs_record_dirs(None, more, vid / "Videos", every=True)) == {
+                vid / n for n in ("ff", "adv", "unplugged", "Videos")}
+            two = vid / "adv" / "2026-11-29 10-00-00.mkv"  # two audio tracks, as OBS writes them
+            made = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=s=32x32:d=1", "-f", "lavfi", "-i",
+                                   "sine=440:d=1", "-f", "lavfi", "-i", "sine=880:d=1", "-map", "0", "-map", "1", "-map", "2",
+                                   "-metadata:s:a:1", "title=Mic", "-c:a", "aac", str(two)], capture_output=True, text=True)
+            assert made.returncode == 0, made.stderr
+            for n in ("old.mp4", "notes.txt"):
+                (vid / "two" / n).write_bytes(b"x")
+            os.utime(vid / "two" / "old.mp4", (1, 1))
+            got = obs_recordings(obs_record_dirs(None, root) + [vid / "gone"])
+            assert [f.name for f, _, _ in got] == [two.name, "old.mp4"], got  # newest first, every video type, nothing else
+            assert audio_tracks(two) == ["Track 1", "Track 2: Mic"] and audio_tracks(vid / "two" / "old.mp4") == []
+            out = Path(d) / "wavs"
+            w1, w2, mix = to_wav(two, out, 0), to_wav(two, out, 1), to_wav(two, out, None)
+            assert [w.name for w in (w1, w2, mix)] == [f"2026-11-29 10-00-00{x}.wav" for x in ("", " (2)", " (3)")]
+            with wave.open(str(w1)) as w:
+                assert w.getsampwidth() == 2 and 0.9 < w.getnframes() / w.getframerate() < 1.2
+            hz = []
+            for f in (w1, w2):  # the track that was asked for (counted by its zero crossings)
+                with wave.open(str(f)) as w:
+                    x = np.frombuffer(w.readframes(w.getnframes()), "<i2")[::w.getnchannels()]
+                    hz.append(int((np.diff(np.sign(x[2000:-2000])) != 0).sum() / 2 / ((len(x) - 4000) / w.getframerate())))
+            assert abs(hz[0] - 440) < 15 and abs(hz[1] - 880) < 25, hz
+            before = sorted(out.iterdir())
+            for src, track in ((two, 5), (vid / "two" / "old.mp4", 0), (vid / "gone.mp4", 0)):
+                try:
+                    to_wav(src, out, track)
+                    raise AssertionError(f"converted {src}")
+                except (ValueError, OSError) as e:
+                    assert src.name in str(e), e
+            assert sorted(out.iterdir()) == before  # nothing half-written left behind
+            long = vid / "adv" / ("n" * 246 + ".mkv")  # the longest name Windows takes
+            try:
+                os.replace(two, "\\\\?\\" + str(long)) if len(str(long)) < 32000 else None
+                assert to_wav(Path("\\\\?\\" + str(long)), Path("\\\\?\\" + str(out)), 0).name == "n" * 246 + ".wav"
+            except OSError:
+                pass  # (a disk that doesn't take names that long)
+            assert not [f for f in out.iterdir() if f.suffix == ".part"]
+            share = root / "basic" / "profiles" / "One" / "basic.ini"  # both ways OBS's settings may write a backslash
+            for how in (str(vid / "two"), str(vid / "two").replace("\\", "\\\\")):
+                share.write_text(f"[SimpleOutput]\nFilePath={how}\n", encoding="utf-8")
+                assert vid / "two" in obs_record_dirs(None, root), how
+            key = {"0,0": dict(sd_play("C:/a.wav", "A"), Settings=None)}
+            assert sd_bind(key, "0,0", [sd_play("C:/b.wav", "B")], 3, 2, swap=True) == (1, [])
+            assert key["0,0"]["Settings"]["path"] == "C:/b.wav"
+            assert peer_rows(None, None, {"g": [{"name": "x", "size": 10 ** 400}]})[0][1] == "x"
+            assert len(peer_rows(None, None, {"g": [{"name": f"n{i}"} for i in range(9000)]})) <= 2000
+        recorded()
         # links: channelmirror:// links (files / web addresses for a destination), and sending between devices
         lk = link_make("vts", [Path("C:/bg/a b.png")], ["https://x.example/s.mp3"])
         assert lk.startswith("channelmirror://open?") and link_parse(lk) == {
@@ -1452,10 +1631,10 @@ def selftest():
                 raise AssertionError(f"took {bad}")
             except ValueError:
                 pass
-        # VTube Studio backgrounds set up there by its own VTube Studio tab: the prompt says VTube Studio closes / reopens
+        # VTube Studio backgrounds to be set up there: it asks there where to bind them, nothing closes by itself
         vt = peer_proposal("vts", {"model": "Wolf", "apply": True, "hotkeys": True}, 1)
         lines = peer_summary("vts", vt, [pic])
-        assert any("close and reopen VTube Studio" in x and "hotkey" in x for x in lines), lines
+        assert any("asks where to bind" in x for x in lines) and not any("reopen" in x for x in lines), lines
         assert not any("reopen" in x for x in peer_summary("vts", peer_proposal("vts", {"apply": True}, 1), [pic]))
         # icons of keys inside a carried folder go too: "<its page id>/Images/x.png", only ones that page shows
         top_d, in_d = Path(d) / "iconprof" / "TOP", Path(d) / "iconprof" / "ABC-1"
@@ -2055,10 +2234,17 @@ def obs_selftest(d, write_wav, t):
     lo, hi = d / "feed lo.wav", d / "feed hi.wav"
     write_wav(lo, [0.3 * np.sin(2 * np.pi * 400 * t[:22050])])
     write_wav(hi, [0.3 * np.sin(2 * np.pi * 1000 * t[:22050])])
+    alone = SoundFeed()  # nobody listening (OBS not connected): a sound still plays out, its ffmpeg ends
+    try:
+        alone.play(lo, 100)
+        wait(lambda: not alone.playing(), 5)
+    finally:
+        alone.close()
     feed, blocks = SoundFeed(), []
     try:
+        time.sleep(0.6)  # idle a while first: a sink then gets the stream at once
         feed.set_sink("t", blocks.append)
-        time.sleep(0.2)
+        time.sleep(0.1)
         assert blocks and all(b == bytes(MUSIC_BLOCK) for b in blocks)  # nothing played: silence, still coming
         n0 = len(blocks)
         assert obs_here(None, "feed_play", {"sound": "feed lo.wav"}, feed, [lo, hi]) == {}

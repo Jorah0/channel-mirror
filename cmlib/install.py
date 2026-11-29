@@ -225,8 +225,9 @@ def first_run_setup(root):
     tk.Label(frame, text="Welcome to Channel Mirror", font=("Segoe UI", 14, "bold")).pack(pady=(10, 6))
     msg = tk.Label(frame, justify="left", wraplength=440, text=(
         "Channel Mirror uses ffmpeg (free) to read and write audio and video, and it isn't installed yet.\n\n"
-        "Install it now? About 110 MB is downloaded from gyan.dev (the Windows build linked from ffmpeg.org), "
-        f"checked, and saved to:\n{FFMPEG_DIR}\n\nThis only happens once."))
+        "Install it now? About 105 MB is downloaded from gyan.dev's releases on GitHub (the Windows build linked "
+        "from ffmpeg.org; the full one, so the Transcribe tab works too), checked, and saved to:\n"
+        f"{FFMPEG_DIR}\n\nThis only happens once."))
     msg.pack()
     bar = tk.Frame(frame)
     bar.pack(pady=(16, 0))

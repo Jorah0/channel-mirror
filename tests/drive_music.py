@@ -78,7 +78,7 @@ s1, s2 = song(tmp / "songs" / "first_track.wav", 440), song(tmp / "songs" / "sec
 s3 = song(tmp / "songs" / "folder" / "03 - third track.wav", 660)
 s4 = song(tmp / "songs" / "extra.wav", 770, 1.0)
 make_sd(tmp / "B_SD", "B-Main")
-cm.SD_DIR, cm.SD_BACKUPS = tmp / "B_SD", tmp / "B_backups"
+cm.SD_DIR, cm.SD_BACKUPS, cm.OBS_DIR = tmp / "B_SD", tmp / "B_backups", tmp / "B_obs"
 cm.VTS_ASSETS, cm.vts_assets = make_vts(tmp / "B_VTS", "Fox"), lambda: []
 cm.sd_push = lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not send to Stream Deck"))
 cm.sd_start, cm.sd_running, cm.sd_connected = (lambda: None), (lambda: False), (lambda: set())

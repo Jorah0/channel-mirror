@@ -51,19 +51,20 @@ SETTINGS = Path.home() / ".channel_mirror.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-# the packaged ChannelMirror.exe also finds ffmpeg.exe / ffprobe.exe placed next to it
-if getattr(sys, "frozen", False):
-    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
-
-
-# first-run setup downloads ffmpeg here when it isn't installed; always on PATH so later starts find it
+# first-run setup (or the Transcribe tab) downloads ffmpeg here when it isn't installed / can't transcribe
 FFMPEG_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ChannelMirror" / "ffmpeg"
 
 
-FFMPEG_ZIP = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"  # the build ffmpeg.org links for Windows
+# gyan.dev's builds (the ones ffmpeg.org links for Windows), published with a sha256 per file on GitHub. The full build
+# is the one with the whisper filter (Transcribe); "shared" = the exes + their DLLs, ~105 MB (essentials has no whisper)
+FFMPEG_RELEASE = "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest"
+FFMPEG_ASSET = "full_build-shared.zip"
 
 
-os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + str(FFMPEG_DIR)
+# ffmpeg is looked for: next to the packaged ChannelMirror.exe (portable), then the one this app downloaded (so it
+# wins over an older one without whisper elsewhere), then the PATH
+os.environ["PATH"] = os.pathsep.join(([str(Path(sys.executable).parent)] if getattr(sys, "frozen", False) else [])
+                                     + [str(FFMPEG_DIR), os.environ.get("PATH", "")])
 
 
 ROOT = Path(__file__).resolve().parent.parent  # the folder that holds the master file
@@ -71,15 +72,36 @@ MAIN = ROOT / "channel_mirror.py"  # the master file: what python runs
 BUNDLE = Path(getattr(sys, "_MEIPASS", ROOT))  # _MEIPASS = unpacked exe bundle
 
 
-def download_ffmpeg(progress=print, url=FFMPEG_ZIP, dest=FFMPEG_DIR):
-    """Download the ffmpeg zip, check it against its published .sha256, and put ffmpeg.exe + ffprobe.exe in dest."""
+def ffmpeg_release(release=FFMPEG_RELEASE):
+    """(zip url, sha256) of the newest full ffmpeg build, from its GitHub release."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(release, timeout=30) as r:
+            assets = json.load(r)["assets"]
+        a = next(a for a in assets if a["name"].endswith(FFMPEG_ASSET))
+        algo, want = a["digest"].split(":", 1)
+    except (KeyError, StopIteration, ValueError, AttributeError) as e:
+        raise RuntimeError(f"couldn't find the ffmpeg download ({e!r})") from None
+    if algo != "sha256":
+        raise RuntimeError("the ffmpeg download has no sha256 to check it with")
+    return a["browser_download_url"], want.lower()
+
+
+def download_ffmpeg(progress=print, url=None, dest=FFMPEG_DIR, sha256=None, release=FFMPEG_RELEASE):
+    """Download the ffmpeg zip (no url: the newest full build, the one with whisper), check its sha256 (the release's,
+    or the .sha256 published beside url), and put ffmpeg.exe + ffprobe.exe (+ the DLLs they need) in dest."""
     import hashlib
     import tempfile
     import urllib.request
     import zipfile
 
-    with urllib.request.urlopen(url + ".sha256", timeout=30) as r:
-        want = r.read().decode().split()[0].lower()
+    if url is None:
+        url, sha256 = ffmpeg_release(release)
+    want = sha256
+    if not want:
+        with urllib.request.urlopen(url + ".sha256", timeout=30) as r:
+            want = r.read().decode().split()[0].lower()
     h = hashlib.sha256()
     with tempfile.TemporaryFile() as tmp:
         with urllib.request.urlopen(url, timeout=30) as r:
@@ -94,13 +116,27 @@ def download_ffmpeg(progress=print, url=FFMPEG_ZIP, dest=FFMPEG_DIR):
         progress("Unpacking ffmpeg...")
         dest.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(tmp) as z:
+            names = z.namelist()
             for name in ("ffmpeg.exe", "ffprobe.exe"):
-                member = next((m for m in z.namelist() if m.endswith("/bin/" + name)), None)
-                if not member:
+                if not any(m.endswith("/bin/" + name) for m in names):
                     raise RuntimeError(f"{name} is missing from the download")
-                part = dest / (name + ".part")  # never leave a half-written exe under the real name
-                part.write_bytes(z.read(member))
-                os.replace(part, dest / name)
+            # the two exes + the DLLs beside them (a shared build); plain file names only, so nothing lands elsewhere
+            files = []
+            for member in names:
+                folder, _, name = member.rpartition("/")
+                if (folder.endswith("/bin") and name == Path(name).name and not set("\\:") & set(name)
+                        and (name in ("ffmpeg.exe", "ffprobe.exe") or name.lower().endswith(".dll"))):
+                    files.append((member, name))
+            files.sort(key=lambda f: f[1].endswith(".exe"))  # the DLLs first, the exes last
+            parts = [dest / (name + ".part") for _, name in files]  # never a half-written file under a real name
+            try:
+                for (member, _), part in zip(files, parts):  # all unpacked before any is swapped in
+                    part.write_bytes(z.read(member))
+                for (_, name), part in zip(files, parts):
+                    os.replace(part, dest / name)  # in use (music playing): PermissionError, the old exes stay
+            finally:
+                for part in parts:
+                    part.unlink(missing_ok=True)
 
 
 def atomic_write(path, text):

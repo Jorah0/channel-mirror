@@ -8,7 +8,7 @@ Full setup, build, release and troubleshooting guide: [SETUP.md](SETUP.md).
 
 ## Requirements
 
-- Python 3.10+ with `numpy` (`pip install numpy`)
+- Python 3.10+ with `numpy` (installed automatically on first start from source if missing; or `pip install numpy`)
 - [ffmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe` on PATH), e.g. `winget install Gyan.FFmpeg`
 
 ## Executable (easiest)
@@ -20,8 +20,9 @@ Full setup, build, release and troubleshooting guide: [SETUP.md](SETUP.md).
 To put it on another computer, copy or download `ChannelMirror.exe` there and double-click it. Click **Install** and it installs itself for that user (Start menu, optional desktop and Send To shortcuts, uninstall from Settings > Apps); or click **Just run it** to use it portably. Running a newer exe the same way updates it. Details: [SETUP.md section 6](SETUP.md#6-installing-and-distributing-the-executable).
 
 It needs ffmpeg: on first
-start without it, a setup screen offers **Install ffmpeg** (downloads the official Windows build, ~110 MB,
-checksum-verified, into `%LOCALAPPDATA%\ChannelMirror\ffmpeg`; only once). Or install ffmpeg on PATH yourself,
+start without it, a setup screen offers **Install ffmpeg** (downloads the official Windows full build, with whisper for
+the Transcribe tab, ~105 MB, checksum-verified, into `%LOCALAPPDATA%\ChannelMirror\ffmpeg`; only once). An older
+ffmpeg that can't transcribe gets the same offer in the Transcribe tab. Or install ffmpeg on PATH yourself,
 or put `ffmpeg.exe` + `ffprobe.exe` in the same folder as the exe. Prebuilt exe: see the repo's **Releases** page.
 
 **Drag and drop**: drop files or folders onto `ChannelMirror.exe` (or its shortcut) to open with them loaded.
@@ -211,6 +212,13 @@ Control OBS from Channel Mirror - on this PC, or on a linked computer's - and fe
    - *Copy* beside each link; **Add to OBS: Music / Overlay / Soundboard** puts the music stream, the now-playing overlay (a Browser Source) or the soundboard feed straight into the **Scene** you pick - in this PC's OBS or the linked computer's.
 8. **Files to OBS**: *Send files to OBS...* puts a picture, sound or video **into** a source OBS has (an Image or Media source), or as **a new source** in the scene picked above.
 
+**OBS recordings to wav** - *Recordings...* beside *Start recording* lists what OBS recorded on this PC, newest first, in any format OBS writes (mkv, mp4, mov, flv, ...). It finds the folders by itself: the one OBS says (when connected) and the ones in its profiles' settings, which are only read; *Folder...* picks another. Select the recordings you want, the audio **track** (OBS can record several; or *All tracks mixed*), the **folder** the wav files go to, and what **then** happens:
+- *Nothing more*: they're in the folder (and offered in the soundboard and *From Channel Mirror...*).
+- *Put them on a Stream Deck key...*: click the key - a **folder** takes them inside, a **randomizer** gets them added, a **sound key** (a preset button) gets them added or plays the new one instead (its name, volume and settings stay), an **empty key** becomes a key each, a new folder or a new randomizer. One undo in the Stream Deck editor; sent to Stream Deck (with any editor changes not sent yet).
+- *Send to [PC]*: sent to that linked computer's Import to folders, accepted there.
+
+A wav never overwrites a file (a taken name becomes *name (2)*), and the recordings themselves are never changed. One that can't be converted - still being recorded, no such track - is named and doesn't stop the others. *From a linked computer...* fetches recordings from one. A linked computer sees this PC's OBS recordings - and the wavs made from them, wherever they'd be listed, and the keys that play them - only when it's ticked **May control OBS on this PC** (everything in a folder OBS records into or one wavs were made in, and what the Channel Mirror tab makes from a recording, counts as one - except in the recorder's, outputs, received or VTube Studio backgrounds folder when that's inside it; a portable OBS's folder is known once it was connected here. Keys that play them show there as *(private)*. Untick it and what it was offered stops working at once). What you send it yourself goes, ticked or not, and your phone remote still lists your keys and songs by name; a recording over 2 GB isn't offered over the link (convert it there first).
+
 **A linked computer's OBS**: in the strip at the top pick the computer and press **Control its OBS** (the purple *Controlling: OBS on ...* banner shows it; *This PC's OBS* goes back). It works only once **that** PC allows this one: on the PC with OBS, *Linked computers* tab, select this computer and tick **May control OBS on this PC** - off unless you turn it on, for each computer. Then its commands run straight away (live, mid-stream) - only the ones above, nothing else, at most 20 every 5 seconds. Files sent for its OBS still ask there first, like everything else over the link; accepted, they're kept in its Received folder and shown in its OBS.
 
 ## Transcribe tab
@@ -226,7 +234,7 @@ Turns what's said in videos and recordings (any file with sound - hours long is 
 
 Speed on an RTX 4090 (10 minutes of speech): *tiny.en* about 195 minutes of video per minute on the graphics card, 15 on the processor; *small* about 58 on the graphics card, 3.6 on the processor.
 
-Needs ffmpeg 8 or newer built with whisper (the gyan.dev "full" build, as on this PC); with an older ffmpeg the tab says so. Not done in the PDF: joining Arabic letters and shaping Indian scripts (the text is still all there, copyable and searchable). The *Working on* strip picks recordings from Channel Mirror (here or on a linked computer) to transcribe; sending the finished documents to a linked computer isn't possible yet (links carry media files only).
+Needs ffmpeg 8 or newer built with whisper (the gyan.dev "full" build, as on this PC); with an older ffmpeg, pressing Start offers to download one that can (~105 MB, once). Not done in the PDF: joining Arabic letters and shaping Indian scripts (the text is still all there, copyable and searchable). The *Working on* strip picks recordings from Channel Mirror (here or on a linked computer) to transcribe; sending the finished documents to a linked computer isn't possible yet (links carry media files only).
 
 ## Link tab
 
@@ -251,18 +259,27 @@ The list shows each linked computer's name, address, **linked until** (and days 
 
 **The Linked computers tab** is home for all of it: link / renew / rename / unlink, *Send files...* and *Send again*, *Its Stream Decks* (its decks, plugged in or not, and its VTube Studio models), *Get its files...* (its outputs, recordings, received files, backgrounds and key sounds - fetched into your Received folder), *Record there* / *Stop there*, buttons that open a tool already pointed at that PC (*Stream Deck editor with it*, *Key mover with it*, *VTube Studio with it*, ...), and **Going back and forth**: a log of everything sent and received - sending, waiting for an answer, accepted, declined - both ways.
 
+**What's on it** (Linked computers tab): pick a linked computer and everything it has is listed - its Stream Decks (which are plugged in) and the profiles on each, its VTube Studio models and backgrounds, its OBS scenes, audio and media sources (when it lets this PC control its OBS), and its files. Choose the kind (*Everything*, *Stream Decks*, *VTube Studio*, *OBS*, *Files*) or type in *Search* to narrow it down. Double-click one, or *Open*, and its tool opens pointed at it: a Stream Deck or profile opens that computer's Stream Deck window on it (a list at the top picks **which of its Stream Decks**; only that deck's profiles are offered), a model opens its VTube Studio with that model, OBS opens the OBS page controlling that computer's, a file opens its files to fetch. Files are asked for only when you pick *Files*. *Look again* asks once more.
+
 **In every tool** a strip at the top shows **Working on: This PC**, and lets you:
 - **From Channel Mirror...** - pick files the app already knows: Channel Mirror outputs, screen recordings, received files, VTube Studio backgrounds and the sounds already on your Stream Deck keys - on this PC or on a linked computer (its files are fetched and checked first). Search, and Ctrl / Shift + click for several.
 - **Send there** - send the tab's work to the linked computer you pick: Channel Mirror files with your settings, soundboard sounds with their keys and playback settings, Import to folders sounds, VTube Studio backgrounds with the model, or recordings. It lands in the same tab there, filled in.
   - Soundboard: tick **install it there** and, once accepted, it's also installed into that PC's Stream Deck as a new profile (its deck; Stream Deck closed and reopened, a backup first - like *Install directly* here).
-  - VTube Studio: tick **set them up there (hotkeys, keys)** and, once accepted, that PC's own VTube Studio tab does it all: copies them into its Backgrounds, a Change Background hotkey each (on your model if it has it, else the one picked there), and a Stream Deck key each (on the keys picked there, or its first free one) - VTube Studio is closed, its model file backed up, and reopened. The same option is in *Open its VTube Studio...*.
+  - VTube Studio: tick **set them up there (it asks there)** and, once accepted, they're copied into its Backgrounds and that PC asks **where to bind them** (your model already picked, if it has it): someone there clicks a Stream Deck key and presses *Bind* - nothing is made or closed before that (see *Backgrounds straight into VTube Studio* below). A PC with no Stream Deck has no key to ask about: there a Change Background hotkey each is made when it's accepted, and the prompt says so (VTube Studio is closed, its model file backed up, and reopened). The same option is in *Open its VTube Studio...*.
   - **Right-click > Send to [PC]** on a tab's file list (soundboard sounds, Import to folders, VTube Studio backgrounds, recordings, music playlist songs) sends just the selected files the same way.
   - More than 200 files go **in batches of 200**: each batch is its own proposal there (one Accept each).
 - **Open its Stream Deck...** (editor and Key mover tabs) - a window with a purple **Working on: [that PC]** banner shows its Stream Decks (plugged in or not) and profiles next to yours. Put sounds on its keys, rename or clear them, or copy keys between the two PCs (*Copy to [PC] &gt;* and *&lt; Copy here*, folders and icons included - the icons of keys inside folders too). *Move to [PC] &gt;* moves them: your keys are taken away here only after that PC accepted and applied the copy (one undo in the editor tab). Your changes wait in the window until **Send**; on the other PC they're shown in plain words and applied only when someone accepts - through its own editor (undo works there), then sent to its Stream Deck app (backup first, Stream Deck reopened).
-- **Open its VTube Studio...** - its models and backgrounds; send backgrounds there, put in its Backgrounds folder once accepted, with its VTube Studio tab filled in for hotkeys / keys.
+- **Open its VTube Studio...** - its models and backgrounds; send backgrounds there, put in its Backgrounds folder once accepted (at once when it's ticked there), then that PC asks where to bind them.
 - **Record there / Stop there** (Screen recorder) - starts or stops a recording on the other PC (it's asked there); the finished file is sent back to you.
 
-**Nothing changes without a yes.** Every send, edit or recording request waits on the other PC until someone presses *Accept* there; *Decline* deletes what came. Either way the answer shows on the PC that sent it.
+**Nothing changes without a yes.** Every send, edit or recording request waits on the other PC until someone presses *Accept* there; *Decline* deletes what came. Either way the answer shows on the PC that sent it. Two things can be let through without it, each ticked for one computer on the receiving PC and off unless you turn it on: **May control OBS on this PC**, and **May put backgrounds into VTube Studio here** (below).
+
+**Backgrounds straight into VTube Studio** - on the PC with VTube Studio, *Linked computers* tab, select the other computer and tick **May put backgrounds into VTube Studio here**. Pictures (png / jpg) and mp4s it sends as backgrounds then go straight into VTube Studio's Backgrounds folder there - nothing in it is overwritten; a different file with the same name goes in as *name (2)* - and a window on that PC asks **where to bind them**. Pick the model, the profile and page, and click a key:
+- a **folder**: they go inside, on its free keys;
+- a **randomizer** (Random Action): they're added to it, after what it already has;
+- an **empty key**: a new folder (more when one is too small) or a new randomizer, with the name you give it.
+
+**Bind** makes a Change Background hotkey for each (the model file is backed up first), puts the keys there as one change you can undo in the Stream Deck editor, and sends it to Stream Deck, along with any editor changes not sent yet. VTube Studio (if it's open and needs new hotkeys) and Stream Deck close and reopen for a moment; nothing closes before you press it, whatever the other PC asked for. A key that does something else, a folder without room, a randomizer laid out in a way Channel Mirror doesn't know or a key that changed since you clicked it is refused, and nothing is bound. A background that's bound there already isn't added twice. **Not now** leaves them in VTube Studio and in the VTube Studio tab's list. More that arrive join the same window. Without the tick, *Accept* comes first, then the same window. When more than 1000 files or 4 GB are waiting there to be bound (nobody's answering), *Accept* is asked for again; with less than 1 GB of disk to spare they're refused and not kept.
 
 **What's allowed over the link** - only what these tools use:
 - files: sounds for the soundboard, Import and Stream Deck keys; sounds and videos for Channel Mirror; png / jpg / mp4 for VTube Studio; mp4 recordings; key icons only with their key. Each file's content is checked (a renamed program is refused), with size limits.

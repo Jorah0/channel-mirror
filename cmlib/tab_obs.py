@@ -1,4 +1,5 @@
 """The OBS tab."""
+import os
 from pathlib import Path
 from .core import secret_keep, secret_read, settings_put
 from .mirror import clean_name
@@ -14,21 +15,26 @@ from .obs import (
     obs_check,
     obs_here,
     obs_put_files,
+    obs_record_dirs,
+    obs_recordings,
     obs_serve,
 )
 from .music import MusicServer, SoundFeed
+from .dialogs import ui_obs_recordings
 from .ui import Tip, ui_background, ui_empty
 from .ui_link import ui_linked_bar
 
 OBS_NEW = "(a new source in the scene)"
 
 
-def obs_tab(page, cfg, hub, music, sounds):
+def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: []):
     """The OBS tab: OBS on this PC through its websocket server (or a linked computer's OBS, when that PC allows this
     one) - scenes, the sources in the scene (show / hide), the audio mixer (mute, volume), media sources (play, pause,
     restart, stop), streaming / recording / virtual camera; the feeds Channel Mirror plays (the Music player's stream
     and the soundboard feed: sounds played here mixed into one endless stream) with links and Add to OBS; files to OBS.
-    music = the Music player tab's handles; sounds() = the soundboard's files (what the feed may play, by name).
+    music = the Music player tab's handles; sounds() = the soundboard's files (what the feed may play, by name). deck =
+    the editor's shared API, made = the files written this session (both for the Recordings window). own() = the folders
+    the app itself puts files in: inside a folder OBS records into, what's there isn't OBS's.
     Returns {"remote": f(info) (a linked computer's command, from the link server's thread), "receive", "stop", ...}."""
     import queue
     import re
@@ -131,6 +137,9 @@ def obs_tab(page, cfg, hub, music, sounds):
         b = ttk.Button(lf, text=f"Start {text}", style="Tool.TButton", command=lambda k=k: output(k))
         b.grid(row=i, column=1, sticky="ew", padx=(6, 0), pady=2)
         outs[k] = (lab, b, text)
+    rec_b = ttk.Button(lf, text="Recordings...", style="Tool.TButton", command=lambda: recordings())
+    rec_b.grid(row=1, column=2, sticky="ew", padx=(6, 0), pady=2)
+    Tip(rec_b, "OBS's recordings on this PC: pick some, their sound converted to wav, into a folder or onto a Stream Deck key")
     lf.columnconfigure(1, weight=1)
     mf = box(cols[1], "Media sources")
     r = row(mf, pady=0)
@@ -520,6 +529,83 @@ def obs_tab(page, cfg, hub, music, sounds):
             events.put(("remote", p, info["cmd"], r.get("error")))
         return r
 
+    def recordings():
+        r = st.get("rec")
+        if r and r["win"].winfo_exists():
+            return r["win"].lift()
+        st["rec"] = ui_obs_recordings(page, hub, deck, lambda: st["client"], oc, made if made is not None else [],
+                                      remember)
+
+    def remember(paths):
+        """These files, and what's in these folders, are OBS recordings or made from them: private (kept in the settings)."""
+        # ponytail: one line for each file the Channel Mirror tab makes from a recording, never taken off again
+        new = [x for x in dict.fromkeys(map(where_, paths)) if x not in oc.setdefault("private", [])]
+        if new:
+            oc["private"] += new
+            try:
+                settings_put(obs=oc)
+            except OSError:
+                pass
+
+    def where_(d):
+        return os.path.normcase(os.path.abspath(d))
+
+    def real(d):
+        """Where it really is (a junction, a short name or a mapped drive is another way in), looked up once a minute."""
+        d, now = where_(d), time.monotonic()
+        if now - reals.get(d, (-99.0, ""))[0] > 60:
+            reals[d] = (now, os.path.normcase(os.path.realpath(d)))
+        return reals[d][1]
+    reals = {}
+
+    def scan():
+        """Where OBS records here and what's there, looked up in the background, every 10 s at most: a folder on a network
+        drive that's gone takes many seconds to say so."""
+        if st.get("scanning") or time.monotonic() - st.get("scanned", -99.0) < 10:
+            return
+        st["scanning"] = True
+        c, mine = st["client"], [Path(oc["rec_dir"])] if oc.get("rec_dir") else []
+
+        def work():
+            dirs = list(dict.fromkeys(mine + obs_record_dirs(c)))
+            return dirs, [f for f, _, _ in obs_recordings(dirs)], obs_record_dirs(every=True)
+
+        def done(r):
+            st.update(scanning=False, scanned=time.monotonic())
+            if not isinstance(r, Exception):
+                remember(r[0] + r[2])
+                st["rec_dirs"], st["recs"] = r[:2]
+        ui_background(page, work, done)
+
+    def recorded():
+        """This PC's OBS recordings as last looked up (the folder picked here, then where OBS says), for the pickers."""
+        scan()
+        return list(st.get("recs", []))
+
+    def private(f, look=True):
+        """An OBS recording, or made from one? Whatever is in a folder of those (or a folder inside it) is, unless one of
+        the app's own folders is nearer. Everything is, until it's known where OBS records here. look = the file itself
+        too (a link to another): not for a path that may be on a drive that's gone."""
+        if st.get("rec_dirs") is None:
+            return True
+        key = (len(oc.get("private", [])), tuple(map(str, own())), time.monotonic() // 5)
+        if st.get("marks", (None,))[0] != key:  # (worked out once for a whole list of files)
+            marked = {y for x in oc.get("private", []) for y in (x, real(x))}
+            st["marks"] = key, marked, {y for x in key[1] if x for y in (where_(x), real(x))} - marked
+        _, marked, mine = st["marks"]
+        ways = {where_(f), os.path.join(real(Path(f).parent), os.path.normcase(Path(f).name))}
+        if look and os.path.islink(f):
+            ways.add(real(f))
+        for w in map(Path, ways):
+            near = next((str(q) for q in (w, *w.parents) if str(q) in marked or str(q) in mine), None)
+            if near in marked:
+                return True
+        return False
+
+    def may_see(pid):
+        """OBS recordings may be private: a linked computer is only offered them when it may control OBS here."""
+        return any(p["id"] == pid and p.get("obs") is True for p in hub["peers"]())
+
     def tick():
         try:
             while True:
@@ -559,10 +645,12 @@ def obs_tab(page, cfg, hub, music, sounds):
         feed.close()
     bar = ui_linked_bar(page, hub, extra=(("Control its OBS", control),))
     tick()
+    page.after(200, scan)
     if oc.get("connect"):  # connected when the app closed: again by itself
         page.after(1500, connect)
     if oc.get("feed_share"):
         page.after(1300, lambda: share_feed(auto=True))
     return {"remote": remote, "phone": phone, "receive": receive, "stop": stop, "save": save, "vars": v, "state": st, "feed": feed,
             "control": control, "bar": bar, "scenes": scenes, "sources": srcs, "mixer": mix, "volume": vol_s,
-            "outputs": outs, "status": lambda: status.cget("text"), "refresh": refresh}
+            "outputs": outs, "status": lambda: status.cget("text"), "refresh": refresh, "recorded": recorded,
+            "may_see": may_see, "private": private, "mark": remember, "recordings": lambda: st.get("rec")}

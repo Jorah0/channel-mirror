@@ -24,6 +24,7 @@ from .peers import (
     LinkServer,
     PEER_ASK,
     PEER_DAYS,
+    PEER_KINDS,
     link_default_target,
     link_fetch,
     peer_browse,
@@ -31,10 +32,13 @@ from .peers import (
     peer_days_left,
     peer_find,
     peer_hello,
+    peer_library,
     peer_name,
+    peer_obs,
     peer_pair,
     peer_renew,
     peer_result,
+    peer_rows,
     peer_send,
     peer_summary,
     peer_unlink,
@@ -140,8 +144,9 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
 
     # linked computers: their own tab when there is one
     if home is not None:
-        ttk.Label(home, text=" Linked computers: two Channel Mirrors working together - everything sent waits for "
-                             "someone to accept it on the other PC ", style="Local.TLabel", anchor="w").pack(
+        ttk.Label(home, text=" Linked computers: two Channel Mirrors working together - what's sent waits for someone "
+                             "to accept it on the other PC, except what's ticked there ", style="Local.TLabel",
+                  anchor="w").pack(
             fill="x", padx=12, pady=(10, 0))
         hbody = ttk.Frame(home, padding=12)
         hbody.pack(fill="both", expand=True)
@@ -228,8 +233,13 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                 peer_send(peer, lc["me"], fs, target, sp, port=port, batch=b, progress=lambda i, m, k=k: (
                     i == m or i % 25 == 0) and act(  # every 25 files: the log keeps the answers, not every file
                     peer, f"sending {i} of {m}" + (f" (batch {k + 1} of {n})" if n > 1 else "") + "..."))
-        run(work, lambda r: act(peer, f"not sent: {r}" if isinstance(r, Exception) else
-                                f"sent{each} - waiting for someone to accept it on {peer['name']}"))
+
+        def done(r):
+            if isinstance(r, Exception):
+                act(peer, f"not sent: {r}")
+            elif any(b in hub["sent"] for b in bids):  # (else answered already: that stays shown)
+                act(peer, f"sent{each} - waiting for someone to accept it on {peer['name']}")
+        run(work, done)
     hub.update(label=label, send=out, run=run, act=act, wait={})
 
     def show_peers():
@@ -245,8 +255,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                                hub["activity"].get(p["id"], "").split(": ", 1)[-1] or label(p).rsplit(" - ", 1)[-1]))
         if sel and ptv.exists(sel[0]):
             ptv.selection_set(sel[0])  # still the one picked
-        p = peer_by(sel[0]) if sel else (peers[0] if len(peers) == 1 else None)
-        obs_v.set(bool(p and p.get("obs")))
+        show_may(peer_by(sel[0]) if sel else (peers[0] if len(peers) == 1 else None))
 
     def chosen():
         sel = ptv.selection()
@@ -311,6 +320,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                                             "here any more (it's told, if it's online).", parent=page):
             return
         peers[:] = [q for q in peers if q["id"] != p["id"]]
+        if st["server"]:
+            st["server"].revoke(p["id"])
         hub["activity"].pop(p["id"], None)
         bump()
         save()
@@ -396,14 +407,35 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             return obs_v.set(False)
         p["obs"] = obs_v.get()
         act(p, "may control OBS on this PC" if p["obs"] else "may not control OBS on this PC")
+        if not p["obs"] and st["server"]:  # what it was already offered (OBS recordings among it) stops working now
+            st["server"].revoke(p["id"])
         save()
     obs_cb = ttk.Checkbutton(kf, text="May control OBS on this PC (scenes, sources, audio, stream, record - at once, "
                                       "no question)", variable=obs_v, command=obs_allow)
     obs_cb.pack(anchor="w", pady=(0, 4))
     Tip(obs_cb, "For the selected linked computer only, off unless you turn it on. Its OBS commands run straight "
                 "away (live use mid-stream). Files it sends for OBS are still asked about here.")
-    ptv.bind("<<TreeviewSelect>>", lambda e: obs_v.set(bool((peer_by((ptv.selection() or [""])[0]) or {})
-                                                                .get("obs"))), add="+")
+    bg_v = tk.BooleanVar()  # the selected computer's backgrounds go into VTube Studio here with no Accept: off unless on
+
+    def bg_allow():
+        p = chosen()
+        if not p:
+            return bg_v.set(False)
+        p["bg"] = bg_v.get()
+        act(p, "may put backgrounds into VTube Studio on this PC" if p["bg"] else
+            "may not put backgrounds into VTube Studio on this PC by itself")
+        save()
+    bg_cb = ttk.Checkbutton(kf, text="May put backgrounds into VTube Studio here (no Accept; then asks where to bind)",
+                            variable=bg_v, command=bg_allow)
+    bg_cb.pack(anchor="w", pady=(0, 4))
+    Tip(bg_cb, "For the selected linked computer only, off unless you turn it on. Its pictures and videos go straight "
+               "into VTube Studio's Backgrounds folder (nothing there is overwritten) and a window here asks which Stream "
+               "Deck folder or randomizer gets them. Nothing closes or restarts until you press Bind there.")
+
+    def show_may(p):
+        obs_v.set(bool(p and p.get("obs")))
+        bg_v.set(bool(p and p.get("bg")))
+    ptv.bind("<<TreeviewSelect>>", lambda e: show_may(peer_by((ptv.selection() or [""])[0])), add="+")
     if home is not None:  # everything for the selected computer, and what's going back and forth
         class Both:  # messages show in the Link tab and the Linked computers tab
             def __init__(self, a, b):
@@ -447,9 +479,92 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                                                   for t, f in provide.get("jump", [])]):
             ttk.Button(tools, text=text, style="Tool.TButton", command=fn).grid(row=i // 3, column=i % 3, sticky="ew",
                                                                                 padx=(0, 6), pady=2)
+        inf = ttk.LabelFrame(hr, text="What's on it")
+        inf.pack(fill="both", expand=True, pady=(10, 0))
+        ir = ttk.Frame(inf)
+        ir.pack(fill="x")
+        ist = {"pid": None, "asking": False, "again": False, "listing": None, "obs": None, "files": None, "rows": {}}
+        kind_v, q_v = tk.StringVar(value=PEER_KINDS[0]), tk.StringVar()
+        ttk.Combobox(ir, textvariable=kind_v, values=PEER_KINDS, state="readonly", width=13).pack(side="left")
+        ttk.Label(ir, text="Search").pack(side="left", padx=(8, 4))
+        ttk.Entry(ir, textvariable=q_v, width=12).pack(side="left", fill="x", expand=True)
+        ttk.Button(ir, text="Look again", style="Tool.TButton", command=lambda: look(True)).pack(side="left", padx=(6, 0))
+        ttk.Button(ir, text="Open", style="Tool.TButton", command=lambda: open_row()).pack(side="left", padx=(6, 0))
+        itv = ttk.Treeview(inf, columns=("g", "n", "d"), show="headings", height=5, selectmode="browse")
+        ui_empty(itv, "Pick a linked computer: its Stream Decks, VTube Studio, OBS and files show here.")
+        for c, h, w in (("g", "Part", 135), ("n", "What", 180), ("d", "Details", 180)):
+            itv.heading(c, text=h)
+            itv.column(c, width=w, stretch=c != "g")
+        itv.pack(fill="both", expand=True, pady=(4, 0))
+        inote = ttk.Label(inf, style="Hint.TLabel", wraplength=520, justify="left")
+        inote.pack(anchor="w")
+
+        def show_info(*_):
+            itv.delete(*itv.get_children())
+            ist["rows"] = {itv.insert("", "end", values=r_[:3]): r_[3] for r_ in peer_rows(
+                ist["listing"], ist["obs"], ist["files"], kind_v.get(), q_v.get())}
+
+        def look(again=False):
+            """What the selected computer has, asked once (again: now). Its files only when that kind is picked."""
+            p = peer_by((ptv.selection() or [""])[0]) or (peers[0] if len(peers) == 1 else None)
+            if not p:
+                return
+            if not peer_days_left(p):
+                return inote.config(text=f"The link with {p['name']} has expired - link it again.")
+            if p["id"] != ist["pid"]:
+                ist.update(pid=p["id"], listing=None, obs=None, files=None)
+                show_info()
+                again = True
+            files = kind_v.get() == "Files"
+            if not again and not (files and ist["files"] is None):
+                return
+            if ist["asking"]:
+                ist["again"] = True
+                return
+            ist["asking"] = True
+            inote.config(text=f"Asking {p['name']}...")
+
+            def work():
+                got = {"listing": peer_browse(p, lc["me"]), "why": ""}
+                try:
+                    got["obs"] = peer_obs(p, lc["me"], "state")
+                except (OSError, ValueError) as e:  # (it has no OBS on, or this PC may not control it)
+                    got.update(obs=None, why=f"OBS: {e}")
+                if files:
+                    try:
+                        got["files"] = peer_library(p, lc["me"])
+                    except (OSError, ValueError) as e:  # the rest is still shown
+                        got["why"] = f"Its files: {e}"
+                return got
+
+            def done(r):
+                ist["asking"] = False
+                if ist["pid"] != p["id"] or ist["again"]:  # another one was picked meanwhile
+                    ist["again"] = False
+                    return look(True)
+                if isinstance(r, Exception):
+                    return inote.config(text=f"Couldn't ask {p['name']}: {r}")
+                why = r.pop("why")
+                ist.update(r)
+                show_info()
+                inote.config(text=why or f"{p['name']}, at {time.strftime('%H:%M')}. Double-click one to open it.")
+            run(work, done)
+
+        def open_row(_e=None):
+            p = peer_by(ist["pid"])
+            what = ist["rows"].get((itv.selection() or [""])[0])
+            if p and what and "open" in provide:
+                provide["open"](p, what)
+            else:
+                inote.config(text="Pick something in the list first.")
+        itv.bind("<Double-1>", lambda e: itv.identify_row(e.y) and open_row())
+        kind_v.trace_add("write", lambda *_: (show_info(), look()))
+        q_v.trace_add("write", show_info)
+        ptv.bind("<<TreeviewSelect>>", lambda e: look(), add="+")
+        hub["info"] = {"tree": itv, "kind": kind_v, "query": q_v, "note": inote, "state": ist, "look": look}
         lf_ = ttk.LabelFrame(hr, text="Going back and forth")
         lf_.pack(fill="both", expand=True, pady=(10, 0))
-        logv = ttk.Treeview(lf_, columns=("t", "who", "what"), show="headings", height=7)
+        logv = ttk.Treeview(lf_, columns=("t", "who", "what"), show="headings", height=4)
         for c, h, w in (("t", "Time", 70), ("who", "Computer", 100), ("what", "What", 360)):
             logv.heading(c, text=h)
             logv.column(c, width=w, stretch=c == "what")
@@ -526,6 +641,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         elif kind == "result":
             act(p, f"{'accepted' if info['ok'] else 'declined'} on {p['name']}" +
                 (f" - {info['note']}" if info["note"] and info["note"] not in ("Accepted", "Declined") else ""))
+            if hub["sent"].get(info["batch"]) == p["id"]:
+                hub["sent"].pop(info["batch"])
             g = hub["wait"].get(info["batch"])
             if g and g["peer"] == p["id"]:  # the answer to a send that waits for it (a move), from where it went
                 hub["wait"].pop(info["batch"])
@@ -535,6 +652,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                     g["then"](g["ok"])
         elif kind == "unlink":
             peers[:] = [q for q in peers if q["id"] != p["id"]]
+            if st["server"]:
+                st["server"].revoke(p["id"])
             bump()
             save()
             status.config(text=f"{p['name']} unlinked this PC.")
@@ -562,12 +681,17 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         where = ({"edit": "Stream Deck keys", "record": "Screen recorder", "obs": "OBS"}.get(x["target"])
                  or LINK_TARGETS[x["target"]])
         act(p, f"a proposal arrived for {where}")
-        ok, why = ui_proposal(page, f"From {name} (linked computer) - for {where}",
-                              peer_summary(x["target"], x["spec"], x["files"]) +  # + what exactly, here
-                              (provide["here"](x["target"], x["spec"]) if "here" in provide else [])), ""
+        # backgrounds from a computer ticked for it: no question, and nothing it asked for beyond putting them in
+        direct = (x["target"] == "vts" and x["files"] and p and p.get("bg") is True and "room" in provide
+                  and provide["room"](x["files"]))
+        spec = dict(x["spec"], direct=True) if direct else x["spec"]
+        ok, why = direct or ui_proposal(page, f"From {name} (linked computer) - for {where}",
+                                        peer_summary(x["target"], spec, x["files"]) +  # + what exactly, here
+                                        (provide["here"](x["target"], spec) if "here" in provide else [])), ""
         if ok:
             try:
-                deliver(x["target"], keep_files(x["files"]), x["spec"], p)
+                deliver(x["target"], keep_files(x["files"]), spec, p)
+                why = "they're in its VTube Studio; it asks there where to bind them" if direct else ""
                 status.config(text=f"Accepted from {name}: {where}.")
             except Exception as e:
                 ok, why = False, f"couldn't be applied here: {e}"
@@ -577,7 +701,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                 if Path(f).is_relative_to(LINK_INBOX):
                     Path(f).unlink(missing_ok=True)
             status.config(text=f"Declined what {name} sent ({where}).")
-        act(p, f"{'accepted' if ok else 'declined'} here ({where})")
+        act(p, f"{'put in' if ok and direct else 'accepted' if ok else 'declined'} here ({where})" + (
+            f" - {why}" if not ok and why else ""))
         if p:
             run(lambda: peer_result(p, lc["me"], x["batch"], ok, why or ("Accepted" if ok else "Declined")),
                 lambda r: None)
@@ -809,5 +934,5 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     return {"open_link": lambda text: events.put(("link", text)), "stop": stop, "save": save,
             "toggle": toggle, "vars": v, "state": st, "make_files": make_files, "send_files": send_files,
             "hub": hub, "pair": pair, "renew": renew, "unlink": unlink, "check": check_all, "tree": ptv,
-            "obs_allow": obs_cb,
+            "obs_allow": obs_cb, "info": hub.get("info"),
             "status": lambda: status.cget("text")}

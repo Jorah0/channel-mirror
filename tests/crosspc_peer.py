@@ -43,7 +43,7 @@ simpledialog.askstring = lambda *a, **k: None
 cm.ui_proposal = lambda parent, title, lines: (log(proposal=title, lines=lines), (r := answer()), log(answered=r))[-2]
 pushed = []
 a_sd = work / "A_SD"
-cm.SD_DIR, cm.SD_BACKUPS = a_sd, work / "A_backups"
+cm.SD_DIR, cm.SD_BACKUPS, cm.OBS_DIR = a_sd, work / "A_backups", work / "A_obs"
 cm.sd_push = lambda writes, folders, sd_dir=None, backups=None: (
     log(pushed=sorted(str(p) for p in writes)), cm.sd_save(writes, folders, a_sd, work / "A_backups"))[1]
 cm.sd_start = lambda: log(started=True)
@@ -115,9 +115,20 @@ def link_tab(*a, **k):
 
 
 cm.recorder_tab, cm.link_tab = rec_tab, link_tab
-real_editor, real_obs_tab = cm.sd_editor_tab, cm.obs_tab
+real_editor, real_obs_tab, real_vts = cm.sd_editor_tab, cm.obs_tab, cm.vts_tab
+cm.vts_tab = lambda *a, **k: held.setdefault("vts", real_vts(*a, **k))
 cm.sd_editor_tab = lambda *a, **k: held.setdefault("editor", real_editor(*a, **k))
 cm.obs_tab = lambda *a, **k: held.setdefault("obs", real_obs_tab(*a, **k))
+
+
+def page_windows():
+    """Every window, also those that belong to a page of the main window."""
+    out, todo = [], [tk._default_root]
+    while todo:
+        x = todo.pop()
+        todo += x.winfo_children()
+        out += [x] if x.winfo_class() == "Toplevel" else []
+    return out
 
 
 def ready():
@@ -162,6 +173,20 @@ def ready():
             tmp.replace(work / "a_state.json")
         except OSError:  # the drive is reading it this moment: next round
             pass
+        ask = held["vts"]["ask"]
+        if (work / "a_bind").exists() and ask:  # someone at PC-A: that key clicked in its "where to bind" window, Bind
+            k = (work / "a_bind").read_text()
+            (work / "a_bind").unlink()
+            for e in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                ask["grid"].tiles[k].event_generate(e, x=5, y=5)
+            log(binding=k, model=ask["vars"]["model"].get(), items=sorted(ask["items"]))
+            todo = page_windows()
+            while todo:
+                x = todo.pop()
+                todo += x.winfo_children()
+                if x.winfo_class() == "TButton" and x.cget("text") == "Bind":
+                    x.invoke()
+                    break
         if (work / "a_quit").exists():
             return tk._default_root.tk.call(tk._default_root.protocol("WM_DELETE_WINDOW"))
         tk._default_root.after(300, report)

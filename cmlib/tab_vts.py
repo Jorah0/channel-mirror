@@ -6,12 +6,15 @@ import subprocess
 from pathlib import Path
 from .core import NO_WINDOW
 from .mirror import clean_name
-from .deck import SD_DIR, SD_FOLDER, sd_beside, sd_folders, sd_free, sd_keypad, sd_kind, sd_title
+from .deck import SD_DIR, SD_FOLDER, sd_beside, sd_folders, sd_keypad, sd_kind, sd_title
+from .dialogs import ui_key_picker
+from .link import LINK_INBOX
 from .vts import (
     SD_VTS,
     VTS_APPID,
     VTS_ASSETS,
     VTS_EXT,
+    VTS_ROOM,
     sd_vts_key,
     vts_assets,
     vts_backups,
@@ -325,58 +328,13 @@ def vts_tab(page, cfg, deck):
         except OSError:
             return False
 
-    def run(auto=False):
-        """Copy and set up. auto = accepted from a linked computer: hotkeys and keys made (keys on the picked keys, or
-        the first free one of the page here), no questions; what can't be done raises ValueError instead."""
-        def fail(kind, msg):
-            if auto:
-                raise ValueError(msg)
-            return getattr(messagebox, kind)("VTube Studio", msg, parent=page)
-        if not files:
-            return fail("showinfo", "Add the backgrounds first.")
-        if not bg_dir() or not (bg_dir().parent / "Live2DModels").is_dir():
-            return fail("showerror", "Pick VTube Studio's StreamingAssets folder (the one with Backgrounds and "
-                                     "Live2DModels in it).")
-        want_hk = auto or v["hotkeys"].get() or v["keys"].get()
-        want_keys, no_room = (auto or v["keys"].get()) and deck is not None, ""
-        model = next((m for m in models() if m[0] == v["model"].get()), None)
-        if want_hk and model is None:
-            return fail("showinfo", "Pick the model that gets the hotkeys.")
-        if want_keys:
-            n = need()
-            if auto and not picks and cur():
-                picks[:] = [(cur(), k) for k in sd_free(keys_of(cur()), *size(cur()))[:1]]
-            if not picks or len(targets(n)) < n:
-                if not auto:
-                    return messagebox.showinfo("VTube Studio", f"These need {n} Stream Deck key(s). Pick where they "
-                                               "go (a free key for each, or one with free keys after it).", parent=page)
-                want_keys, no_room = False, f"no room for the {n} Stream Deck key(s) on {v['page'].get()}"
-                picks.clear()
-        # 1. copy
-        try:
-            names = vts_copy(files, bg_dir())
-        except OSError as e:
-            return fail("showerror", f"Couldn't copy into {bg_dir()}:\n{e}")
-        names = list(dict.fromkeys(names))  # the same background twice gets one hotkey / key
-        done = [f"copied {len(files)} background(s) into VTube Studio"]
-        refresh()
-        if not want_hk:
-            return status.config(text=done[0].capitalize() + ".")
-        # 2. hotkeys: VTube Studio rewrites its model file when it closes, so it's closed while this is written
-        reopen = False
-        if vts_running():
-            if not auto and not messagebox.askyesno(  # accepted from a linked computer: that was the question
-                    "VTube Studio", "VTube Studio must close for a moment while the hotkeys are written (it saves its "
-                    "model files when it closes).\nClose it now and reopen it after?", parent=page):
-                return status.config(text=done[0].capitalize() + "; hotkeys and keys not made (VTube Studio was "
-                                     "left open). Press again when it can close.")
-            if not close_vts():
-                status.config(text=done[0].capitalize() + "; VTube Studio didn't close, so no hotkeys were "
-                              "made. Close it yourself and press again.")
-                return fail("showinfo", "The backgrounds were copied, but VTube Studio didn't close, so no hotkeys "
-                                        "were made - close it and press Copy and set up there.") if auto else None
-            reopen = True
-        _, mfile, mid = model
+    def make_hotkeys(model, names, running):
+        """A Change Background hotkey for each name on the model: VTube Studio, when it's running, is closed first (it
+        rewrites its model file when it closes) and reopened after; the model file is backed up. ({name: HotkeyID},
+        what was done). TimeoutError: it didn't close, nothing written; OSError: not written, the file is unchanged."""
+        if running and not close_vts():
+            raise TimeoutError("VTube Studio didn't close")
+        name, mfile, _ = model
         bk = vts_backups()
         tmp_file = mfile.with_name(mfile.name + ".channelmirror-new")
         try:
@@ -389,22 +347,73 @@ def vts_tab(page, cfg, deck):
                 if json.loads(tmp_file.read_text(encoding="utf-8")) != data:
                     raise OSError("the new model file didn't read back as written")
                 os.replace(tmp_file, mfile)
-        except (OSError, ValueError) as e:
+        except Exception as e:  # whatever went wrong, VTube Studio is never left closed
             try:
                 tmp_file.unlink()
             except OSError:
                 pass
-            if reopen:
+            if running:
                 start_vts()
-            return fail("showerror", f"Couldn't add the hotkeys to {mfile.name} (it's unchanged):\n{e}\n\nThe "
-                                     f"backgrounds were copied. Model file backups are in {bk}.")
-        done.append(f"{added} new hotkey(s) on {model[0]}" + (f" ({len(names) - added} already there)"
-                                                               if len(names) > added else ""))
-        if reopen:
+            raise OSError(str(e)) from None
+        done = [f"{added} new hotkey(s) on {name}" + (f" ({len(names) - added} already there)"
+                                                      if len(names) > added else "")]
+        if running:
             done.append("VTube Studio reopened" if start_vts() else "start VTube Studio again yourself")
+        return ids, done
+
+    def run(auto=False):
+        """Copy and set up. auto = accepted from a linked computer, with no Stream Deck key here to ask about: the
+        hotkeys made, no questions; what can't be done raises ValueError instead."""
+        def fail(kind, msg):
+            if auto:
+                raise ValueError(msg)
+            return getattr(messagebox, kind)("VTube Studio", msg, parent=page)
+        if not files:
+            return fail("showinfo", "Add the backgrounds first.")
+        if not bg_dir() or not (bg_dir().parent / "Live2DModels").is_dir():
+            return fail("showerror", "Pick VTube Studio's StreamingAssets folder (the one with Backgrounds and "
+                                     "Live2DModels in it).")
+        want_hk = auto or v["hotkeys"].get() or v["keys"].get()
+        want_keys = v["keys"].get() and deck is not None and not auto
+        model = next((m for m in models() if m[0] == v["model"].get()), None)
+        if want_hk and model is None:
+            return fail("showinfo", "Pick the model that gets the hotkeys.")
+        if want_keys:
+            n = need()
+            if not picks or len(targets(n)) < n:
+                return messagebox.showinfo("VTube Studio", f"These need {n} Stream Deck key(s). Pick where they "
+                                           "go (a free key for each, or one with free keys after it).", parent=page)
+        # 1. copy
+        try:
+            names = vts_copy(files, bg_dir())
+        except OSError as e:
+            return fail("showerror", f"Couldn't copy into {bg_dir()}:\n{e}")
+        names = list(dict.fromkeys(names))  # the same background twice gets one hotkey / key
+        done = [f"copied {len(files)} background(s) into VTube Studio"]
+        refresh()
+        if not want_hk:
+            return status.config(text=done[0].capitalize() + ".")
+        # 2. hotkeys
+        running = vts_running()
+        if running and not auto and not messagebox.askyesno(  # accepted from a linked computer: that was the question
+                "VTube Studio", "VTube Studio must close for a moment while the hotkeys are written (it saves its "
+                "model files when it closes).\nClose it now and reopen it after?", parent=page):
+            return status.config(text=done[0].capitalize() + "; hotkeys and keys not made (VTube Studio was "
+                                 "left open). Press again when it can close.")
+        try:
+            ids, said = make_hotkeys(model, names, running)
+        except TimeoutError:
+            status.config(text=done[0].capitalize() + "; VTube Studio didn't close, so no hotkeys were "
+                          "made. Close it yourself and press again.")
+            return fail("showinfo", "The backgrounds were copied, but VTube Studio didn't close, so no hotkeys "
+                                    "were made - close it and press Copy and set up there.") if auto else None
+        except OSError as e:
+            return fail("showerror", f"Couldn't add the hotkeys to {model[1].name} (it's unchanged):\n{e}\n\nThe "
+                                     f"backgrounds were copied. Model file backups are in {vts_backups()}.")
+        done += said
         # 3. Stream Deck keys
         if want_keys:
-            acts = [sd_vts_key(mid, ids[nm], clean_name(nm)) for nm in names]
+            acts = [sd_vts_key(model[2], ids[nm], clean_name(nm)) for nm in names]
             if v["folders"].get():
                 cols, rows = deck["grid"](v["prof"].get())
                 on = {p for p, _ in picks}
@@ -434,16 +443,14 @@ def vts_tab(page, cfg, deck):
             done.append(f"{len(names)} Stream Deck key(s) added" + (f" in {len(placed)} folder(s)"
                                                                     if v["folders"].get() else "") +
                         " (sent to Stream Deck from the editor tab, or automatically; Undo there)")
-        if no_room:
-            done.append(no_room)
         save()
         redraw()
         status.config(text="; ".join(done).capitalize() + ".")
         return status.cget("text")
 
     def auto(paths):
-        """Backgrounds accepted from a linked computer, set up by this tab (run(auto=True)) - only these: whatever
-        else is in the list stays there for later. What was done; ValueError when it can't be done here."""
+        """Backgrounds accepted from a linked computer, set up here without asking (run(auto=True)) - only these:
+        whatever else is in the list stays there for later. What was done; ValueError when it can't be done here."""
         keep = list(files)
         files[:] = vts_files(paths)
         try:
@@ -451,6 +458,142 @@ def vts_tab(page, cfg, deck):
         finally:
             files[:] = keep + [f for f in files if f not in keep]
             refresh()
+
+    asks = lambda: bool(deck and deck["profiles"]() and models())  # is there a key to ask about (and a model)?
+    ask = {}  # the window asking where a linked computer's backgrounds are bound, while it's open
+
+    def ask_keys(new, who, model=""):
+        """A window asking where backgrounds a linked computer sent are bound (they're in VTube Studio already): a key
+        of this PC's Stream Deck - a folder, a randomizer (Random Action) or an empty one. Nothing closes before Bind.
+        Not modal, so nothing else waits for it; more that arrive while it's open join it. new = {name: its files}."""
+        if ask:
+            for n, fs in new.items():  # (the same background sent again: one name, both copies)
+                ask["items"].setdefault(n, []).extend(fs)
+            return ask["show"](who)
+        win = tk.Toplevel(page)
+        win.title("Where should these backgrounds be bound?")
+        win.transient(page.winfo_toplevel())
+        win.configure(bg=UI["bg"])
+        items, senders = dict(new), []
+        mv = tk.StringVar(value=model if model in [m[0] for m in models()] else v["model"].get())
+        banner = ttk.Label(win, style="Remote.TLabel", anchor="w")
+        banner.pack(fill="x")
+        box = ttk.Frame(win, padding=16)
+        box.pack(fill="both", expand=True)
+        names_l = ttk.Label(box, wraplength=640, justify="left")
+        names_l.pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text="Model", width=8).pack(side="left")
+        ttk.Combobox(row, textvariable=mv, values=[m[0] for m in models()], state="readonly", width=44).pack(side="left")
+        keys = ui_key_picker(box, deck, v["prof"].get(), v["page"].get(), changed=lambda: bind_b.state(
+            ["!disabled"] if keys["ready"]() and mv.get() else ["disabled"]))
+        st, note = keys["state"], keys["note"]
+        ttk.Label(box, style="Hint.TLabel", wraplength=640, justify="left", text=(
+            "Bind makes a hotkey for each on that model and sends the keys to Stream Deck (with any editor changes not "
+            "sent yet). VTube Studio and Stream Deck close and reopen for a moment; nothing closes before you press it. "
+            "Not now: they stay in VTube Studio, and in the VTube Studio tab's list.")).pack(anchor="w", pady=(8, 0))
+        note.pack(anchor="w", pady=(4, 0))
+        bar_ = ttk.Frame(box)
+        bar_.pack(fill="x", pady=(8, 0))
+        bind_b = ttk.Button(bar_, text="Bind", style="Accent.TButton", command=lambda: bind())
+        bind_b.pack(side="right")
+        ttk.Button(bar_, text="Not now", command=lambda: close()).pack(side="right", padx=8)
+
+        def show(who_):
+            if who_ not in senders:
+                senders.append(who_)
+            names = list(items)
+            banner.config(text=f" {len(names)} background(s) from {', '.join(senders)} - in VTube Studio now ")
+            names_l.config(text=", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else ""))
+            keys["draw"]()
+            win.lift()
+        mv.trace_add("write", lambda *_: keys["draw"]())
+
+        def bind():
+            m = next((m for m in models() if m[0] == mv.get()), None)
+            if not m or not keys["ready"]():
+                return
+            names, got = list(items), []  # (more may arrive while VTube Studio closes: they wait for the next)
+            at = keys["at"]()
+            acts = lambda ids: [sd_vts_key(m[2], ids[n], clean_name(n)) for n in names]
+            st["busy"] = True
+            keys["draw"]()
+            try:  # first on a copy: what can't be done is known before anything closes
+                ids, need_ = vts_hotkeys(json.loads(m[1].read_text(encoding="utf-8-sig")), names)
+                new_ = keys["try_put"](acts(ids), at)
+                ids, said = make_hotkeys(m, names, bool(need_) and vts_running())
+                if new_:
+                    deck["change"](lambda edit: got.append(keys["put"](edit, acts(ids), at)),
+                                   f"{len(names)} VTube Studio background(s) bound")
+                else:  # all of them are there already: nothing to change, so nothing restarts
+                    got.append(0)
+            except TimeoutError:
+                note.config(text="VTube Studio didn't close, so nothing was bound. Close it yourself and press Bind again.")
+            except Exception as e:  # said here: nothing was bound
+                note.config(text=f"Not bound: {e}")
+            else:
+                if got[0]:
+                    deck["save"](auto=True)
+                for f in [f for n in names for f in items.pop(n)]:
+                    if f in files:
+                        files.remove(f)
+                refresh()
+                status.config(text="; ".join(said + [f"{got[0]} background(s) bound on Stream Deck" + (
+                    f" ({len(names) - got[0]} already there)" if got[0] < len(names) else "")]).capitalize() +
+                    ". Undo in the Stream Deck editor.")
+                st.update(key=None, was=None)
+            finally:
+                st["busy"] = False
+            if not items:
+                return win.destroy()
+            show(senders[-1])
+
+        def close():
+            if not st["busy"]:
+                win.destroy()
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.bind("<Escape>", lambda e: close())
+        win.bind("<Destroy>", lambda e: e.widget is win and ask.clear())
+        ask.update(items=items, show=show, draw=keys["draw"], vars=dict(keys["vars"], model=mv), state=st, grid=keys["grid"])
+        keys["start"]()
+        show(who)
+
+    def receive(paths, who, model="", unasked=False):
+        """Backgrounds from a linked computer: into VTube Studio now (nothing there is overwritten), then a window asks
+        where they're bound; they wait in this tab's list till then. ValueError / OSError when they can't go in here:
+        the received copies of unasked ones (nobody accepted them) are then deleted."""
+        got = vts_files(paths)
+        if not got:
+            return
+        try:
+            if not bg_dir() or not (bg_dir().parent / "Live2DModels").is_dir():
+                raise ValueError("VTube Studio wasn't found on this PC - pick it in the Setup tab")
+            if shutil.disk_usage(bg_dir().parent).free < sum(f.stat().st_size for f in got) + 1024 ** 3:
+                raise ValueError("there isn't enough free disk space there")
+            # ponytail: copied on this thread, so a big video holds the window while it copies; ui_background if felt
+            names, by = vts_copy(got, bg_dir()), {}
+        except (OSError, ValueError):
+            for f in got if unasked else ():
+                if LINK_INBOX in f.parents:  # only ever a received copy
+                    f.unlink(missing_ok=True)
+            raise
+        for n, f in zip(names, got):
+            by.setdefault(n, []).append(f)
+        add(got)
+        refresh()
+        show_missing()
+        status.config(text=f"{len(got)} background(s) from {who} are in VTube Studio now.")
+        if asks():
+            ask_keys(by, who, model)
+
+    def room(paths):
+        """May these go into VTube Studio unasked? Not when too much that arrived still waits here to be bound
+        (nobody's answering): then it's asked first, as without the tick."""
+        wait = [f for f in files if LINK_INBOX in f.parents] + [Path(p) for p in paths]
+        return len(wait) <= VTS_ROOM[0] and sum(f.stat().st_size for f in wait if f.is_file()) <= VTS_ROOM[1]
+    if deck:
+        deck["listeners"].append(lambda: ask and ask["draw"]())
 
     bar = ttk.Frame(right)
     bar.pack(fill="x", pady=(10, 0))
@@ -463,4 +606,4 @@ def vts_tab(page, cfg, deck):
     on_assets()
     on_prof()
     return {"save": save, "add": add, "run": run, "vars": v, "picks": picks, "grid": grid, "files": files,
-            "refresh": refresh, "auto": auto, "list": tv}
+            "refresh": refresh, "auto": auto, "list": tv, "receive": receive, "room": room, "ask": ask, "asks": asks}

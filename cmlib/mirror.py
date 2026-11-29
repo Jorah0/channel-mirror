@@ -146,6 +146,57 @@ def split_points(src, info, ch, length=None, count=None):
     return segs
 
 
+def audio_tracks(path):
+    """A file's audio tracks by name, in order (OBS records up to six): ["Track 1", "Track 2: Mic"]; [] when it has none
+    or can't be read."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-of", "json", "-show_entries",
+                          "stream=index:stream_tags=title", str(path)], capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", creationflags=NO_WINDOW)
+    try:
+        found = json.loads(out.stdout or "{}").get("streams") or []
+    except ValueError:
+        found = []
+    name = lambda s: "".join(c for c in str((s.get("tags") or {}).get("title", "")) if c.isprintable())[:40].strip()
+    return [f"Track {i}" + (f": {name(s)}" if name(s) and name(s) != f"Track{i}" else "") for i, s in enumerate(found, 1)]
+
+
+def to_wav(src, folder, track=0):
+    """A recording's sound as a wav in folder (a new name: nothing is overwritten): audio track number `track` (from 0),
+    or None = every track mixed together. Returns the file; ValueError / OSError naming the recording when it can't."""
+    import contextlib
+    import os
+    import secrets
+    src, folder = Path(src), Path(folder)
+    n = len(audio_tracks(src)) if src.is_file() else 0
+    if not n or (track is not None and track >= n):
+        raise ValueError(f"{src.name}: " + ("the file isn't there" if not src.is_file() else "no sound in it that can be "
+                                            "read (is it still being recorded?)" if not n else f"it has {n} audio track(s)"))
+    pick = ["-map", f"0:a:{track or 0}"] if track is not None or n == 1 else [
+        "-filter_complex", "".join(f"[0:a:{i}]" for i in range(n)) + f"amix=inputs={n}:normalize=0[a]", "-map", "[a]"]
+    folder.mkdir(parents=True, exist_ok=True)
+    k = 1
+    while True:  # the name is taken first, so two conversions never write the same file
+        dst = folder / (f"{src.stem}.wav" if k == 1 else f"{src.stem} ({k}).wav")
+        try:
+            open(dst, "xb").close()
+            break
+        except FileExistsError:
+            k += 1
+    part = folder / f"{secrets.token_hex(6)}.part"  # (a short name: the recording's may be as long as a name can be)
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), *pick, "-vn", "-c:a", "pcm_s16le", "-rf64", "auto",
+                            "-f", "wav", str(part)], capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW)
+        if r.returncode:
+            raise ValueError(f"{src.name}: ffmpeg couldn't convert it: {r.stderr.strip()[-200:]}")
+        os.replace(part, dst)
+    except BaseException:
+        for f in (part, dst):
+            with contextlib.suppress(OSError):
+                f.unlink()
+        raise
+    return dst
+
+
 def db(x):
     return 20 * np.log10(np.maximum(x, 1e-10))
 

@@ -295,7 +295,7 @@ def ui_linked_bar(page, hub, send=None, extra=(), add=None, exts=None):
     return {"bar": bar, "who": who, "note": note, "go": go}
 
 
-def ui_library(parent, hub, exts=None, title="Pick from Channel Mirror", source=None):
+def ui_library(parent, hub, exts=None, title="Pick from Channel Mirror", source=None, query=""):
     """Files Channel Mirror already knows - on this PC or a linked computer - grouped, searchable, several at once.
     Only the types the tool takes (exts). A linked computer's picks are fetched, checked, and kept in Incoming.
     Returns the files (natural order) or []."""
@@ -312,7 +312,7 @@ def ui_library(parent, hub, exts=None, title="Pick from Channel Mirror", source=
     body.pack(fill="both", expand=True)
     top = ttk.Frame(body)
     top.pack(fill="x")
-    src, q = tk.StringVar(value=source or "This PC"), tk.StringVar()
+    src, q = tk.StringVar(value=source or "This PC"), tk.StringVar(value=query)
     ttk.Label(top, text="From").pack(side="left")
     ttk.Combobox(top, textvariable=src, state="readonly", width=20,
                  values=["This PC"] + [p["name"] for p in hub["peers"]()]).pack(side="left", padx=6)
@@ -405,9 +405,10 @@ def ui_library(parent, hub, exts=None, title="Pick from Channel Mirror", source=
     return res[0]
 
 
-def ui_remote_deck(parent, hub, peer, listing, deck=None):
+def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile=""):
     """A linked computer's Stream Decks and profiles beside this PC's: browse its pages, stage changes to its keys
     (sounds on a key, rename, clear, keys copied from this PC - folders and icons included) and send them as one
+    (device / profile: opened on that Stream Deck of its / that profile)
     proposal; or copy its keys here. Nothing changes there until it's accepted there; then it goes to its Stream
     Deck app (backup first)."""
     import copy
@@ -419,14 +420,27 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None):
     win.configure(bg=UI["bg"])
     banner = ttk.Label(win, text=f" Working on: {hub['label'](peer)} ", style="Remote.TLabel", anchor="w")
     banner.pack(fill="x")
-    devs = listing.get("devices") or []
+    every = f"All Stream Decks on {peer['name']}"
+    devs = [str(d["name"]) for d in listing.get("devices") or [] if isinstance(d, dict) and d.get("name")]
+    dev = tk.StringVar(value=device if device in devs else every)
+    dr = ttk.Frame(win, padding=(12, 6, 12, 0))
+    dr.pack(fill="x")
+    ttk.Label(dr, text="Stream Deck").pack(side="left")
+    ttk.Combobox(dr, textvariable=dev, values=[every] + devs, state="readonly", width=60).pack(side="left", padx=6)
     ttk.Label(win, style="Hint.TLabel", wraplength=1000, justify="left", text=f"Stream Decks on {peer['name']}: " + (
-        "; ".join(d.get("name", "?") for d in devs) or "none found")).pack(anchor="w", padx=12, pady=(6, 0))
+        "; ".join(devs) or "none found")).pack(anchor="w", padx=12, pady=(4, 0))
     body = ttk.Frame(win, padding=(12, 6))
     body.pack(fill="both", expand=True)
     remote = {p["profile"]: p for p in listing.get("deck") or []}
+
+    def its():
+        """Its profiles on the Stream Deck picked above (all of them when that isn't known: an older Channel Mirror)."""
+        if dev.get() == every or not any(p.get("device") for p in remote.values()):
+            return list(remote)
+        return [k for k, p in remote.items() if p.get("device") == dev.get()]
     ops = []  # staged: sent as one proposal
-    R = {"prof": tk.StringVar(value=next(iter(remote), "")), "page": tk.StringVar(), "sel": []}
+    R = {"prof": tk.StringVar(value=profile if profile in remote else next(iter(its()), "")), "page": tk.StringVar(),
+         "sel": []}
     L = {"prof": tk.StringVar(value=((deck["profiles"]() or [""])[0]) if deck else ""), "page": tk.StringVar(),
          "sel": []}
     status = ttk.Label(win, style="Status.TLabel", anchor="w", wraplength=1000, justify="left")
@@ -499,7 +513,8 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None):
         f.pack(side="left", fill="both", expand=True, padx=(0, 8))
         r = ttk.Frame(f)
         r.pack(fill="x")
-        ttk.Combobox(r, textvariable=s["prof"], values=values, state="readonly", width=30).pack(side="left")
+        s["prof_cb"] = ttk.Combobox(r, textvariable=s["prof"], values=values, state="readonly", width=30)
+        s["prof_cb"].pack(side="left")
         s["page_cb"] = ttk.Combobox(r, textvariable=s["page"], state="readonly", width=18)
         s["page_cb"].pack(side="left", padx=6)
         s["grid"] = DeckGrid(f, tilefn, on_click=lambda pos, e: toggle(s, pos))
@@ -507,7 +522,13 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None):
         return f
     if deck:
         side_box(body, "This PC", L, deck["profiles"](), ltile)
-    side_box(body, f"{peer['name']} (linked)", R, list(remote), lambda pos: tile(rkeys(), R["sel"], pos))
+    side_box(body, f"{peer['name']} (linked)", R, its(), lambda pos: tile(rkeys(), R["sel"], pos))
+
+    def on_dev(*_):
+        R["prof_cb"].config(values=its())
+        if R["prof"].get() not in its():
+            R["prof"].set(next(iter(its()), ""))
+    dev.trace_add("write", on_dev)
     tools = ttk.Frame(win, padding=(12, 0))
     tools.pack(fill="x")
     status.pack(fill="x", padx=12, pady=(4, 0))
@@ -692,6 +713,7 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None):
                 return status.config(text=f"Couldn't read {peer['name']}: {res}")
             remote.clear()
             remote.update({p["profile"]: p for p in res.get("deck") or []})
+            on_dev()
             draw()
         hub["run"](lambda: peer_browse(peer, hub["me"]()), done)
     for text, fn in (("Sounds on key...", sounds_on), ("Rename key...", rename), ("Clear key(s)", clear),
@@ -719,9 +741,9 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None):
             "from_remote": from_remote, "stage": stage, "status": status}
 
 
-def ui_remote_vts(parent, hub, peer, listing):
+def ui_remote_vts(parent, hub, peer, listing, model_=""):
     """A linked computer's VTube Studio: its models and backgrounds; send backgrounds there (placed in its
-    Backgrounds folder, and its VTube Studio tab pre-filled for hotkeys / keys, once accepted there)."""
+    Backgrounds folder once accepted there, where it then asks which Stream Deck key gets them)."""
     import tkinter as tk
     from tkinter import filedialog, ttk
     vts = listing.get("vts") or {}
@@ -737,7 +759,8 @@ def ui_remote_vts(parent, hub, peer, listing):
                   style="Bad.TLabel").pack(anchor="w")
     r = ttk.Frame(body)
     r.pack(fill="x")
-    model = tk.StringVar(value=vts.get("model") or (vts.get("models") or [""])[0])
+    model = tk.StringVar(value=model_ if model_ in (vts.get("models") or []) else
+                         vts.get("model") or (vts.get("models") or [""])[0])
     ttk.Label(r, text="Model").pack(side="left")
     ttk.Combobox(r, textvariable=model, values=vts.get("models") or [], state="readonly", width=34).pack(
         side="left", padx=6)
@@ -754,7 +777,7 @@ def ui_remote_vts(parent, hub, peer, listing):
     apply_v, hot_v = tk.BooleanVar(value=True), tk.BooleanVar(value=False)
     ttk.Checkbutton(body, text="Put them in its VTube Studio backgrounds once accepted there",
                     variable=apply_v).pack(anchor="w")
-    ttk.Checkbutton(body, text="Also set up hotkeys there (its VTube Studio tab opens with them)",
+    ttk.Checkbutton(body, text="Also set up hotkeys there (it asks there which key gets them)",
                     variable=hot_v).pack(anchor="w")
     bar = ttk.Frame(body)
     bar.pack(fill="x", pady=(8, 0))
