@@ -26,7 +26,8 @@ vid = app.tmp / "My recordings"
 vid.mkdir()
 ini = Path(cm.OBS_DIR) / "basic" / "profiles" / "Untitled" / "basic.ini"
 ini.parent.mkdir(parents=True)
-ini.write_text(f"[Output]\nMode=Advanced\n[AdvOut]\nRecFilePath={str(vid)}\n".replace("\\", "\\\\"), encoding="utf-8-sig")
+ini.write_text(f"[Output]\nMode=Advanced\n[SimpleOutput]\nFilePath={app.tmp / 'unplugged'}\n[AdvOut]\nRecFilePath={vid}\n"
+               .replace("\\", "\\\\"), encoding="utf-8-sig")
 
 
 def rec(name, age, tracks=1):
@@ -70,6 +71,10 @@ def push(writes, folders, *a, **k):
 cm.sd_push = push
 app.start()
 deck, O, lk = app.api("editor"), app.api("obs"), app.api("link")
+# where OBS records is looked up by itself, and kept: every folder its settings name, there now or not
+assert app.wait(lambda: O["state"].get("rec_dirs") is not None, 10)
+assert O["state"]["rec_dirs"] == [vid] and {os.path.normcase(x) for x in (vid, app.tmp / "unplugged")} <= set(
+    json.loads(cm.SETTINGS.read_text())["obs"]["private"])
 page = app.tab("OBS")
 app.button("Recordings...", page).invoke()
 assert app.wait(lambda: any("OBS recordings" in w.title() for w in app.windows()), 10)
@@ -250,7 +255,15 @@ assert not set(offered()) & {two.name, one.name, "in 2026-11.mp4"}, sorted(offer
 _winapi.CreateJunction(str(vid), str(app.tmp / "other way in"))
 rec_dir.set(str(app.tmp / "other way in"))
 assert (app.tmp / "other way in" / one.name).is_file() and not set(offered()) & {two.name, one.name, "in 2026-11.mp4"}
+_winapi.CreateJunction(str(vid / "Channel Mirror recordings"), str(app.tmp / "mine by another name"))
+rec_dir.set(str(app.tmp / "mine by another name"))
+assert "in Channel Mirror recordings.mp4" in offered()
 rec_dir.set(str(app.tmp))
+(app.tmp / "real place").mkdir()  # and OBS's own folder given by its other name: the files there by their real one
+_winapi.CreateJunction(str(app.tmp / "real place"), str(app.tmp / "OBS by another name"))
+assert not O["private"](app.tmp / "real place" / "x.mp4")
+O["mark"]([app.tmp / "OBS by another name"])
+assert O["private"](app.tmp / "real place" / "x.mp4")
 # what the Channel Mirror tab makes from a recording is one made from it; from anything else it's offered as ever
 tab = app.tab("Channel Mirror")
 app.picks.append([one, mine / "own clip.mp4"])
@@ -290,6 +303,23 @@ t0 = time.time()
 assert lk["hub"]["library"]()["OBS recordings"] and O["recorded"]() and time.time() - t0 < 1.0, time.time() - t0
 assert app.wait(lambda: not O["state"].get("scanning"), 10)
 cm.obs_record_dirs = real_dirs
+# nor does asking Windows where a folder really is: not answered yet = private
+slow, real_path = [], os.path.realpath
+os.path.realpath = lambda p, **k: (slow.append(p), time.sleep(3))[0] or str(p) if "gone" in str(p).lower() else real_path(p, **k)
+t0 = time.time()
+assert O["private"](str(app.tmp / "gone" / "x.wav"), False) and O["private"](str(app.tmp / "gone" / "y.wav"), False)
+assert not O["private"](mine / "own clip.mp4") and slow and time.time() - t0 < 1.0, time.time() - t0
+O["mark"]([app.tmp / "gone too", *(app.tmp / "gone too" / f"{i}.wav" for i in range(20))])  # (an OBS folder on it)
+t0 = time.time()
+assert O["private"](mine / "own clip.mp4") and time.time() - t0 < 1.0, time.time() - t0
+os.path.realpath = real_path
+# a file that is a link to a recording is the recording (a key's path is only looked at by name: its drive may be gone)
+real_link = os.path.islink
+assert app.wait(lambda: not O["private"](mine / "own clip.mp4"), 90)
+os.path.islink = lambda p: Path(p).name == "a link.mp4" or real_link(p)
+os.path.realpath = lambda p, **k: str(one) if Path(p).name.lower() == "a link.mp4" else real_path(p, **k)
+assert O["private"](mine / "a link.mp4") and not O["private"](mine / "a link.mp4", False)
+os.path.islink, os.path.realpath = real_link, real_path
 O["state"]["scanned"] = -99.0
 O["recorded"]()
 assert app.wait(lambda: not O["state"].get("scanning") and two in O["recorded"](), 10)

@@ -550,12 +550,24 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
     def where_(d):
         return os.path.normcase(os.path.abspath(d))
 
-    def real(d):
-        """Where it really is (a junction, a short name or a mapped drive is another way in), looked up once a minute."""
-        d, now = where_(d), time.monotonic()
-        if now - reals.get(d, (-99.0, ""))[0] > 60:
-            reals[d] = (now, os.path.normcase(os.path.realpath(d)))
-        return reals[d][1]
+    def real(*paths):
+        """Where these really are (a junction, a short name or a mapped drive is another way in), looked up once a minute
+        in the background: the window never waits for a network drive that's gone. None = not answered yet."""
+        paths, now = [where_(p) for p in paths], time.monotonic()
+        old = [p for p in dict.fromkeys(paths) if now - reals.get(p, (-99.0, None))[0] > 60]
+        reals.update({p: (now, reals.get(p, (0, None))[1]) for p in old})  # (till then: where it was)
+
+        def look():
+            for p in old:
+                try:
+                    reals[p] = (now, os.path.normcase(os.path.realpath(p)))
+                except (OSError, ValueError):
+                    reals[p] = (now, p)
+        if old:
+            th = threading.Thread(target=look, daemon=True)
+            th.start()
+            th.join(0.3)
+        return [reals[p][1] for p in paths]
     reals = {}
 
     def scan():
@@ -590,13 +602,15 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
             return True
         key = (len(oc.get("private", [])), tuple(map(str, own())), time.monotonic() // 5)
         if st.get("marks", (None,))[0] != key:  # (worked out once for a whole list of files)
-            marked = {y for x in oc.get("private", []) for y in (x, real(x))}
-            st["marks"] = key, marked, {y for x in key[1] if x for y in (where_(x), real(x))} - marked
+            there, dirs = real(*oc.get("private", [])), [x for x in key[1] if x]
+            if None in there:
+                return True
+            st["marks"] = key, {*oc.get("private", []), *there}, {*map(where_, dirs), *real(*dirs)}
         _, marked, mine = st["marks"]
-        ways = {where_(f), os.path.join(real(Path(f).parent), os.path.normcase(Path(f).name))}
-        if look and os.path.islink(f):
-            ways.add(real(f))
-        for w in map(Path, ways):
+        at, *link = real(Path(f).parent, *((f,) if look and os.path.islink(f) else ()))
+        if at is None or None in link:
+            return True
+        for w in map(Path, (where_(f), os.path.join(at, os.path.normcase(Path(f).name)), *link)):
             near = next((str(q) for q in (w, *w.parents) if str(q) in marked or str(q) in mine), None)
             if near in marked:
                 return True
