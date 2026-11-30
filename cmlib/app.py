@@ -1,4 +1,5 @@
 """The main window: every tab, link delivery, closing; and the uninstall command line."""
+import copy
 import json
 import numpy as np
 import os
@@ -23,9 +24,11 @@ from .mirror import (
     parse_time,
     plan_jobs,
     route,
+    sound_name,
     split_points,
+    to_wav,
 )
-from .deck import sd_devices, sd_keypad, sd_sounds
+from .deck import sd_devices, sd_keypad, sd_kind, sd_name, sd_play, sd_set_levels, sd_sounds, sd_unlike
 from .vts import VTS_EXT, vts_models
 from .link import LINK_EXT, LINK_INBOX, LINK_TO_PEER, link_args, link_safe_name, link_to_peer
 from .peers import (
@@ -37,6 +40,7 @@ from .peers import (
     peer_apply,
     peer_browse,
     peer_key,
+    peer_mark,
     peer_name,
     peer_pack,
 )
@@ -52,6 +56,7 @@ from .ui_link import (
     ui_send_linked,
     ui_send_menu,
 )
+from .dialogs import ui_deck_groups, ui_deck_put, ui_put_sounds
 from .tab_import import import_tab
 from .tab_mover import mover_tab
 from .tab_recorder import recorder_tab
@@ -68,7 +73,7 @@ from .tab_remote import remote_tab
 
 # the main window's pages, in the notebook's order (its tab names, which settings and tests use): one line each
 PAGES = (("Channel Mirror", "Route one audio channel to both sides, left or right, in any audio or video file."),
-         ("Stream Deck soundboard", "Turn sound files into a Stream Deck profile: a key for each sound."),
+         ("Stream Deck soundboard", "Sound files onto Stream Deck keys: on a page you have, or a new profile."),
          ("Stream Deck editor", "Edit the profiles already in the Stream Deck app: keys, sounds, folders and pages."),
          ("Import to folders", "Give many sounds a key each, in Stream Deck folders, in one go."),
          ("Key mover", "Copy or move keys of any kind between pages, profiles and devices."),
@@ -147,8 +152,9 @@ def gui():
     nb.pack(side="left", fill="both", expand=True)
     made = []  # files written this session, offered to the Stream Deck tab
     root.update()  # show the window now; reading the Stream Deck profiles below takes a few seconds
-    sd_save = streamdeck_tab(sd_page, cfg, made)
+    sd_set_levels(cfg.get("obs_levels"))
     editor = sd_editor_tab(ed_page, cfg, made)
+    sd_save = streamdeck_tab(sd_page, cfg, made, editor)
     # the import and key mover tabs change profiles through the editor: one set of unsent changes, one undo
     importer = import_tab(imp_page, cfg, made, editor)
     mover_tab(mv_page, editor)
@@ -197,7 +203,7 @@ def gui():
             music["receive"](files, spec.get("playlist"))
             nb.select(mus_page)
         elif target == "edit":
-            apply_edit(files, spec, peer)
+            return apply_edit(files, spec, peer)
         elif target == "record":
             if spec["action"] == "start":
                 if recorder["state"]["proc"]:
@@ -233,6 +239,21 @@ def gui():
         for o in spec["ops"]:
             if o["page"] >= len(pages) or pages[o["page"]][0] != o["page_name"]:
                 raise ValueError(f"'{o['page_name']}' moved or was renamed here - look again and send it again")
+            on = [editor["grid"](label), *(tuple(int(x) + 1 for x in k.split(",")) for k in editor["keys"](pages[o["page"]][1]))]
+            if any(int(x) >= max(g[i] for g in on) for i, x in enumerate(o["key"].split(","))):
+                raise ValueError(f"key {o['key']} isn't on that Stream Deck")
+
+        if spec["ops"][0]["op"] == "add":
+            at, n = add_at(spec), []
+            if peer_mark(at[3] and shown_to(peer["id"] if peer else "")(at[3])) != spec["ops"][0]["mark"]:
+                raise ValueError("that key changed since it was picked - look again")
+            acts = [sd_play(f, sound_name(f)) for f in files]
+            editor["change"](lambda edit: n.append(ui_deck_put(editor, edit, acts, at, spec.get("heard"))),
+                             f"{len(files)} sound(s) on a key of {label} from {peer['name'] if peer else 'a linked PC'}")
+            if not spec.get("direct"):  # nobody asked for anything to be shown
+                nb.select(ed_page)
+            editor["save"](auto=True)
+            return f"{n[0]} sound(s) added there"
 
         def fn(edit):
             by, made = {}, {}
@@ -251,15 +272,31 @@ def gui():
         nb.select(ed_page)
         editor["save"](auto=True)  # to Stream Deck here: it closes and reopens (started if it wasn't), backup first
 
-    def listing(info):
-        """What a linked computer sees when it opens this PC's Stream Deck / VTube Studio (names only, no paths)."""
-        out = {"name": peer_name(linker["vars"]["device"].get()), "devices": [], "deck": [], "vts": {}}
-        see = obs["may_see"](info["peer"])
+    def add_at(spec):
+        """Where a linked computer's sounds go here, as ui_deck_put takes it."""
+        o, label = spec["ops"][0], spec["profile"]
+        pf = editor["pages"](label)[o["page"]][1]
+        return (label, pf, o["key"], copy.deepcopy(editor["keys"](pf).get(o["key"])) or None, o["new"],
+                o["title"].strip()[:20] or "Sounds", o["swap"])  # (its window names it after the sounds)
+
+    def unheard(files, spec):
+        """The files to listen to (away from the window's thread) before a linked computer's sounds are added here."""
+        return sd_unlike([sd_play(f) for f in files], ui_deck_groups(editor, add_at(spec)))
+
+    def shown_to(pid):
+        """Keys as that linked computer sees them: f(key)."""
+        see = obs["may_see"](pid)
 
         def key(a):  # one that plays an OBS recording (or a wav made from one) is there, without its name
             plays = [p for s in sd_sounds(a) if (p := (s.get("Settings") or {}).get("path"))]
             return {**peer_key(a), **({} if see or not any(obs["private"](p, False) for p in plays) else
                                       {"title": "(private)", "sounds": []})}
+        return key
+
+    def listing(info):
+        """What a linked computer sees when it opens this PC's Stream Deck / VTube Studio (names only, no paths)."""
+        out = {"name": peer_name(linker["vars"]["device"].get()), "devices": [], "deck": [], "vts": {}}
+        key = shown_to(info["peer"])
         if editor:
             out["devices"] = [{"name": k, "model": m, "cols": c, "rows": r, "connected": k.startswith("[connected]")}
                               for k, (m, _, c, r) in sd_devices().items()]
@@ -278,7 +315,6 @@ def gui():
 
     def fetch(info):
         """Keys a linked computer copies from here (a read): packed, each file offered to it alone for a while."""
-        import copy
         res = {"actions": {}, "pages": {}, "sounds": {}, "icons": {}, "files": [], "refused": {}}
         if not editor or info["profile"] not in editor["profiles"]():
             return dict(res, refused={"*": "that profile isn't here any more"})
@@ -352,6 +388,14 @@ def gui():
                 return ["Here: no VTube Studio model is picked on this PC, so this will fail."]
             return [f"Here: there's no Stream Deck key to ask about, so a hotkey each on the model '{model}' is made when "
                     "you accept - VTube Studio is closed for a moment and reopened if it's running (a backup first)."]
+        if target == "edit" and spec["ops"][0]["op"] == "add" and editor and spec["profile"] in editor["profiles"]():
+            try:
+                was = add_at(spec)[3]
+            except IndexError:  # (said when it's applied)
+                return []
+            return ["Here: that key is " + (f"'{sd_name(was)}' ({sd_kind(was)})." + (
+                " It becomes a randomizer with them." if sd_kind(was) == "Sound" and not spec["ops"][0]["swap"] else "")
+                if was else "empty.")]
         if target == "soundboard" and spec.get("install"):
             return [f"Here: for the Stream Deck '{sd_save.device()}' (picked in the Stream Deck soundboard tab)."]
         return []
@@ -362,7 +406,8 @@ def gui():
         if tab in bars:
             bars[tab]["who"].set(peer["name"])
     provide = {"browse": listing, "fetch": fetch, "library": library, "mine": mine, "here": here,
-               "room": vtube["room"], "open": lambda pr, what: open_there(pr, what), "jump": [
+               "room": vtube["room"], "unheard": unheard,  # calm: nothing half-done here that would be sent along
+               "calm": lambda: bool(editor) and not editor["pending"]() and not editor["saving"](), "open": lambda pr, what: open_there(pr, what), "jump": [
         ("Stream Deck editor with it", lambda pr: (jump("editor", ed_page, pr), open_deck(pr))),
         ("Key mover with it", lambda pr: (jump("mover", mv_page, pr), open_deck(pr))),
         ("VTube Studio with it", lambda pr: (jump("vts", vts_page, pr), open_vts(pr))),
@@ -429,6 +474,7 @@ def gui():
     len_var = tk.StringVar(value=cfg.get("length", ""))
     loop_var, quiet_var = tk.BooleanVar(value=cfg.get("loop", False)), tk.BooleanVar(value=cfg.get("quiet", False))
     split_var, parts_var = tk.BooleanVar(value=cfg.get("split", False)), tk.StringVar(value=cfg.get("parts", ""))
+    keys_var = tk.BooleanVar(value=cfg.get("to_keys", False))
 
     # 3. Output folder
     outf = ttk.LabelFrame(page, text=f'3. Output folder  (blank = a "{OUT_SUBDIR}" folder beside the inputs)')
@@ -450,7 +496,8 @@ def gui():
                                             "output_type": mode_var.get(), "length": len_var.get().strip(),
                                             "loop": loop_var.get(),
                                             "quiet": user_quiet[0] if split_var.get() else quiet_var.get(),
-                                            "split": split_var.get(), "parts": parts_var.get().strip()}))
+                                            "split": split_var.get(), "parts": parts_var.get().strip(),
+                                            "to_keys": keys_var.get()}))
         except OSError:
             pass  # settings are a convenience; never block the user over them
 
@@ -526,6 +573,27 @@ def gui():
         else:
             status.config(text="The output folder doesn't exist yet - it's created on the first Run.")
 
+    def for_keys(wrote, failed):
+        """What was written, as sounds a Stream Deck key plays: a video's sound as a wav beside it."""
+        out = []
+        for f in wrote:
+            if f.suffix.lower() in AUDIO_EXT:
+                out.append(f)
+                continue
+            busy(f"Taking the sound out of {f.name}...")
+            hide = obs["private"](f)
+            if hide:  # (as private as the video - before it's there)
+                obs["mark"]([f.with_suffix(".wav")])
+            try:
+                out.append(to_wav(f, f.parent))  # ponytail: run again, it's another wav ("name (2)"): never over one in use
+            except (ValueError, OSError) as e:
+                failed.append(str(e))
+                continue
+            if hide:
+                obs["mark"](out[-1:])
+            made.append(out[-1])
+        return out
+
     def run():
         sources, targets = chosen()
         if not items or not sources or not targets:
@@ -584,26 +652,32 @@ def gui():
                 return
             if not ans:
                 jobs = [j for j in jobs if not j[4].exists()]
-        done, failed = 0, []
+        wrote, failed = [], []
         obs["mark"]([d for j in jobs if obs["private"](j[0])  # made from an OBS recording: as private (before it's there)
                      for d in (j[4], j[4].with_suffix(".mkv"), j[4].with_suffix(".flac"))])
         for i, (src, info, ch, target, dst, start, secs) in enumerate(jobs, 1):
             busy(f"Writing {i}/{len(jobs)}: {dst.name}")
             try:
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                made.append(route(src, dst, info, ch, target, mode_var.get(), secs, loop, start))
-                done += 1
+                wrote.append(route(src, dst, info, ch, target, mode_var.get(), secs, loop, start))
             except Exception as e:
                 failed.append(f"{dst.name}: {e}")
+        done = len(wrote)
+        made.extend(wrote)
+        sounds = for_keys(wrote, failed) if keys_var.get() else []
+        decks = bool(hub["peers"]() or editor and editor["profiles"]())
         root.config(cursor="")
         where = (f"in {folder}, one subfolder per source folder" if folder
                  else f'in a "{OUT_SUBDIR}" folder beside each input')
-        status.config(text=f"Done: {done} file(s) written ({where})" + (f", {len(failed)} failed" if failed else ""))
+        status.config(text=f"Done: {done} file(s) written ({where})" + (f", {len(failed)} failed" if failed else "") + (
+            ". No Stream Deck here or on a linked computer to put them on." if sounds and not decks else ""))
         msg = f"Wrote {done} file(s)\n{where}"
         if failed:
             messagebox.showerror("Done with errors", msg + "\n\nFailed:\n" + "\n".join(failed[:20]))
-        else:
+        elif not (sounds and decks):
             messagebox.showinfo("Done", msg)
+        if sounds and decks:
+            ui_put_sounds(page, editor, sounds, lambda t: status.config(text=t), hub, cfg.setdefault("deck_put", {}))
 
     for text, cmd, tip in (("Add files...", add_files, "Audio or video files"),
                            ("Add folder...", add_folder, "Every audio/video file in a folder"),
@@ -615,6 +689,11 @@ def gui():
     ttk.Button(outf, text="Browse...", command=browse_out).pack(side="left", padx=(8, 0))
     ttk.Button(outf, text="Open", command=open_out).pack(side="left", padx=(6, 0))
     ttk.Button(runbar, text="Run", command=run, style="Accent.TButton", width=12).pack(side="left")
+    keys_cb = ttk.Checkbutton(runbar, text="Then put them on Stream Deck keys", variable=keys_var)
+    keys_cb.pack(side="left", padx=(12, 0))
+    Tip(keys_cb, "After each Run a window asks which key gets the files: on this PC's Stream Deck or a linked computer's, also "
+                 "one that's there already (a folder, randomizer, Multi Action or sound key). They get the settings of the "
+                 "sounds there. A video's sound goes on the key as a wav.")
     status.pack(side="left", fill="x", expand=True, padx=12)
 
     def file_menu(e):

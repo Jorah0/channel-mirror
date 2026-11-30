@@ -3,7 +3,7 @@ import copy
 import os
 from pathlib import Path
 from .core import AUDIO_EXT, VIDEO_EXT
-from .mirror import audio_tracks, clean_name, to_wav
+from .mirror import audio_tracks, clean_name, sound_name, sounds_name, to_wav
 from .deck import (
     SD_DEFAULT_OUT,
     SD_FADES,
@@ -13,8 +13,12 @@ from .deck import (
     SD_PLAY,
     sd_add_sounds,
     sd_bind,
+    sd_devices,
+    sd_groups,
+    sd_hear,
     sd_keypad,
     sd_kind,
+    sd_name,
     sd_out_name,
     sd_output_choices,
     sd_play,
@@ -23,6 +27,7 @@ from .deck import (
     sd_set_sound,
     sd_sounds,
     sd_title,
+    sd_unlike,
 )
 from .obs import obs_record_dirs, obs_recordings
 from .ui import DeckGrid, UI, UI_SWATCH, ui_background, ui_empty, ui_pick_sounds, ui_play_choice, ui_sound_form
@@ -60,7 +65,7 @@ def ui_new_key_dialog(parent, files, kinds=None):
     kf.pack(fill="x", pady=(10, 0))
     for k in kinds:
         ttk.Radiobutton(kf, text=f"{k} ({hints[k]})", variable=kind, value=k).pack(anchor="w")
-    name = tk.StringVar(value=clean_name(Path(files[0]).stem if kinds == ("Single sound",) else Path(files[0]).parent.name))
+    name = tk.StringVar(value=sounds_name(files) or clean_name(Path(files[0]).parent.name))
     if not {"One key per sound", "Folder per subfolder"} & set(kinds):  # named after their files / folders
         ttk.Label(body, text="NAME", style="Field.TLabel").pack(anchor="w", pady=(10, 0))
         ttk.Entry(body, textvariable=name, width=24).pack(anchor="w")
@@ -74,7 +79,7 @@ def ui_new_key_dialog(parent, files, kinds=None):
 
     def ok():
         single = kind.get() == "Single sound"
-        plays = [sd_play(Path(f), name.get() if single else clean_name(Path(f).stem), v["mode"].get(), v["fade"].get(),
+        plays = [sd_play(Path(f), name.get() if single else sound_name(f), v["mode"].get(), v["fade"].get(),
                          v["fade_len"].get(), int(v["volume"].get()), v["output"].get()) for f in files]
         result[0] = (kind.get(), name.get(), plays)
         win.destroy()
@@ -404,14 +409,42 @@ def ui_bulk_dialog(parent, actions):
     return result[0]
 
 
+def ui_deck_sub(deck, prof, a):
+    """The page file the folder key a opens in that profile (None: it's no folder, or its page isn't there)."""
+    pid = str(((a or {}).get("Settings") or {}).get("ProfileUUID", "")).lower()
+    return next((p for _, p in deck["pages"](prof) if p.parent.name.lower() == pid), None) if pid else None
+
+
+def ui_deck_groups(deck, where):
+    """The sounds that new ones put there would join (sd_groups)."""
+    prof, pf, key, was = where[:4]
+    sub = ui_deck_sub(deck, prof, was)
+    return sd_groups(deck["keys"](pf), key, deck["keys"](sub) if sub else None)
+
+
+def ui_deck_put(deck, edit, acts, where, heard=None):
+    """Actions onto a key of this PC's Stream Deck (sd_bind), as part of an editor change: how many were added. where =
+    (profile, page file, key, what the key was when it was picked, new, title, swap)."""
+    prof, pf, key, was, new, name, swap = where
+    kp = sd_keypad(edit(pf))
+    if (kp.get(key) or None) != was:
+        raise ValueError("That key changed since you picked it - pick it again")
+    sub = ui_deck_sub(deck, prof, was)
+    n, made = sd_bind(kp, key, acts, *deck["grid"](prof), sd_keypad(edit(sub)) if sub else None, new, name, swap, heard)
+    for i, pg in made:
+        edit(deck["folder"](prof) / "Profiles" / i.upper() / "manifest.json", pg)
+    return n
+
+
 def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lambda: None, sounds=False):
     """In box: which Stream Deck key gets something - a profile and page, its keys to click: a folder, a randomizer (Random
-    Action), an empty key (a new folder / randomizer, or a key each), and for sounds a sound key too. {"vars", "state"
-    {"key", "was", "busy"}, "grid", "note", "draw", "ready": f(), "at": f() -> where (fixed while it's applied), "put":
-    f(edit, actions, at), "try_put": the same on a copy (ValueError when it can't go there)}. changed() after each click."""
+    Action), an empty key (a new folder / randomizer, or a key each), and for sounds a sound key or Multi Action too.
+    {"vars", "state" {"key", "was", "busy"}, "grid", "note", "draw", "ready": f(), "at": f() -> where (fixed while it's
+    applied), "put": f(edit, actions, at), "try_put": the same on a copy (ValueError when it can't go there), "groups":
+    f(at), "use": f(deck, prof, page) = another Stream Deck's keys instead}. changed() after each click."""
     import tkinter as tk
     from tkinter import ttk
-    labels = deck["profiles"]()
+    labels, src = deck["profiles"](), {"deck": deck}
     w = {"prof": tk.StringVar(value=prof if prof in labels else (labels or [""])[0]), "page": tk.StringVar(value=page),
          "new": tk.StringVar(value="key" if sounds else "folder"), "title": tk.StringVar(value=title),
          "swap": tk.StringVar(value="add")}
@@ -425,12 +458,13 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
         cbs[k].pack(side="left")
     ttk.Label(box, style="Hint.TLabel", wraplength=640, justify="left", text=(
         "Click the key that gets them: a folder takes them inside, a randomizer (Random Action) gets them added, an empty "
-        "key becomes a new one" + (", a sound key gets them added or takes one in its place." if sounds else "."))).pack(
-        anchor="w", pady=(8, 0))
-    pages = lambda: deck["pages"](w["prof"].get()) if w["prof"].get() else []
+        "key becomes a new one" + (", a sound key gets them added or takes one in its place, a Multi Action plays them with "
+                                   "the rest." if sounds else "."))).pack(anchor="w", pady=(8, 0))
+    pages = lambda: src["deck"]["pages"](w["prof"].get()) if w["prof"].get() else []
     cur = lambda: dict(pages()).get(w["page"].get())
-    keys_of = lambda: deck["keys"](cur()) if cur() else {}
-    usable = lambda a: not a or a.get("UUID") in (SD_FOLDER, SD_KINDS["Random Action"], *((SD_PLAY,) if sounds else ()))
+    keys_of = lambda: src["deck"]["keys"](cur()) if cur() else {}
+    usable = lambda a: not a or a.get("UUID") in (SD_FOLDER, SD_KINDS["Random Action"], *((
+        SD_PLAY, SD_KINDS["Multi Action"]) if sounds else ()))
 
     def kind(a):
         u = a.get("UUID")
@@ -442,7 +476,7 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
 
     def tile(pos):
         a = keys_of().get(pos)
-        text = f"{sd_title(a).replace(chr(10), ' ')[:16]}\n{kind(a)}" if a else spot(pos)
+        text = f"{sd_name(a)[:16]}\n{kind(a)}" if a else spot(pos)
         if pos == st["key"]:
             return text, UI["accent"], UI["on_accent"]
         return (text, UI["sound"], UI["text"]) if a and usable(a) else (
@@ -479,7 +513,7 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
     note = ttk.Label(box, style="Status.TLabel", wraplength=640, justify="left")
 
     def draw():
-        cols, rows = deck["grid"](w["prof"].get()) if w["prof"].get() else (5, 3)
+        cols, rows = src["deck"]["grid"](w["prof"].get()) if w["prof"].get() else (5, 3)
         for k in keys_of():
             x, y = map(int, k.split(","))
             cols, rows = max(cols, x + 1), max(rows, y + 1)
@@ -487,9 +521,10 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
         grid.draw(cols, rows)
         a, k = st["was"], st["key"]
         picked.config(text="" if k is None else f"Picked: key {spot(k)} - " + (
-            "empty" if not a else f"the folder '{sd_title(a)}'" if a.get("UUID") == SD_FOLDER else
-            f"the sound key '{sd_title(a)}'" if a.get("UUID") == SD_PLAY else
-            f"the randomizer '{sd_title(a)}', {len(sd_random_list(a) or [])} in it now"))
+            "empty" if not a else f"the folder '{sd_name(a)}'" if a.get("UUID") == SD_FOLDER else
+            f"the sound key '{sd_name(a)}'" if a.get("UUID") == SD_PLAY else
+            f"the Multi Action '{sd_name(a)}'" if a.get("UUID") == SD_KINDS["Multi Action"] else
+            f"the randomizer '{sd_name(a)}', {len(sd_random_list(a) or [])} in it now"))
         changed()
 
     def on_prof(*_):
@@ -502,57 +537,148 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
         return (w["prof"].get(), cur(), st["key"], st["was"], w["new"].get(),
                 w["title"].get().strip()[:20] or title, w["swap"].get() == "swap")
 
-    def put(edit, acts, where):
-        prof_, pf, key, was, new, name, swap = where
-        kp = sd_keypad(edit(pf))
-        if (kp.get(key) or None) != was:
-            raise ValueError("That key changed since you picked it - pick it again")
-        pid = str(((was or {}).get("Settings") or {}).get("ProfileUUID", "")).lower()
-        sub_ = next((p for _, p in deck["pages"](prof_) if p.parent.name.lower() == pid), None) if pid else None
-        n, made = sd_bind(kp, key, acts, *deck["grid"](prof_), sd_keypad(edit(sub_)) if sub_ else None, new, name, swap)
-        for i, pg in made:
-            edit(deck["folder"](prof_) / "Profiles" / i.upper() / "manifest.json", pg)
-        return n
+    def put(edit, acts, where, heard=None):
+        return ui_deck_put(src["deck"], edit, acts, where, heard)
 
     def try_put(acts, where):
         look = {}
-        return put(lambda p, pg=None: look.setdefault(p, copy.deepcopy(deck["page"](p)) if pg is None else pg),
+        return put(lambda p, pg=None: look.setdefault(p, copy.deepcopy(src["deck"]["page"](p)) if pg is None else pg),
                    copy.deepcopy(acts), where)
+
+    def use(new, prof="", page=""):
+        src["deck"], labels = new, new["profiles"]()
+        cbs["prof"].config(values=labels)
+        w["prof"].set(prof if prof in labels else w["prof"].get() if w["prof"].get() in labels else (labels or [""])[0])
+        if page in dict(pages()):
+            w["page"].set(page)
     w["prof"].trace_add("write", on_prof)
     w["page"].trace_add("write", lambda *_: (st.update(key=None, was=None), draw()))
     return {"vars": w, "state": st, "grid": grid, "note": note, "draw": draw, "start": on_prof, "at": at, "put": put,
-            "try_put": try_put, "ready": lambda: bool(st["key"] and cur() and not st["busy"])}
+            "try_put": try_put, "use": use, "groups": lambda where: ui_deck_groups(src["deck"], where),
+            "ready": lambda: bool(st["key"] and cur() and not st["busy"])}
 
 
-def ui_put_sounds(parent, deck, wavs, say):
-    """Which Stream Deck key gets these sounds; Put them there does it (one undo) and sends it to Stream Deck."""
+def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
+    """Which Stream Deck key gets these sounds, of this PC's Stream Decks or (hub) a linked computer's. Put them there does
+    it: here as one undo, sent to Stream Deck; there as a proposal, done there the same way. They get the settings of the
+    sounds they join. deck may be None (no Stream Deck here); mem = the last choice, kept in it."""
     import tkinter as tk
     from tkinter import ttk
+    from .peers import peer_browse, peer_check_files, peer_deck, peer_proposal
+    mem = {} if mem is None else mem
+    none = {"profiles": list, "pages": lambda lb: [], "keys": lambda pf: {}, "grid": lambda lb: (5, 3)}
+    root, opts = parent.nametowidget("."), {}  # shown -> (that Stream Deck's keys - None: not asked yet, linked computer)
+    st = {"want": mem.get("on"), "auto": False}
     win = tk.Toplevel(parent)
     win.title("Which key gets these sounds?")
     win.transient(parent.winfo_toplevel())
     win.configure(bg=UI["bg"])
     box = ttk.Frame(win, padding=16)
     box.pack(fill="both", expand=True)
-    ttk.Label(box, wraplength=640, justify="left", text=f"{len(wavs)} sound(s): " + ", ".join(f.name for f in wavs[:8]) + (
+    ttk.Label(box, wraplength=640, justify="left", text=f"{len(wavs)} sound(s): " + ", ".join(f"{sound_name(f)} ({f.name})" for f in wavs[:8]) + (
         " ..." if len(wavs) > 8 else "")).pack(anchor="w")
-    keys = ui_key_picker(box, deck, *deck["current"]()[:1], title="Recordings", sounds=True, changed=lambda: go.state(
+    row = ttk.Frame(box)
+    row.pack(fill="x", pady=(8, 0))
+    on = tk.StringVar()
+    ttk.Label(row, text="On", width=8).pack(side="left")
+    cb = ttk.Combobox(row, textvariable=on, state="readonly", width=60, postcommand=lambda: cb.config(values=list(opts)))
+    cb.pack(side="left")
+    keys = ui_key_picker(box, none, title=sounds_name(wavs, more=True), sounds=True, changed=lambda: go.state(
         ["!disabled"] if keys["ready"]() else ["disabled"]))
+    for k in ("new", "swap"):
+        keys["vars"][k].set(mem.get(k) or keys["vars"][k].get())
     ttk.Label(box, style="Hint.TLabel", wraplength=640, justify="left", text=(
-        "Put them there sends it to Stream Deck (with any editor changes not sent yet): it closes and reopens for a moment, "
-        "a backup first. Undo in the Stream Deck editor.")).pack(anchor="w", pady=(8, 0))
+        "They get the settings of the sounds they join: the ones those share, else those of similar clips there. Put them "
+        "there sends it to Stream Deck (with any editor changes not sent yet): it closes and reopens for a moment, a backup "
+        "first. Undo in the Stream Deck editor. On a linked computer that's done there, once it's accepted there (or at "
+        "once, if it lets this PC add sounds).")).pack(anchor="w", pady=(8, 0))
     keys["note"].pack(anchor="w", pady=(4, 0))
     bar = ttk.Frame(box)
     bar.pack(fill="x", pady=(8, 0))
 
+    def offer(name, d, peer, devices):
+        """In the list: all of a computer's Stream Decks, and each by itself ({as its profiles name it: as it's shown})."""
+        opts[f"{name} - all its Stream Decks"] = (d, peer)
+        for i, text in devices.items():
+            opts[f"{name} - {text}"] = ({**d, "profiles": lambda i=i: [x for x in d["profiles"]() if d["device"](x) == i]}, peer)
+
+    def set_on(text):  # (not a choice made in the window: the last one is still wanted)
+        st["auto"] = True
+        on.set(text)
+        st["auto"] = False
+
+    def pick(*_):
+        d, peer = opts.get(on.get(), (None, None))
+        if not st["auto"]:
+            st["want"] = None
+        keys["note"].config(text="")
+        keys["use"](d or none, mem.get("prof", ""), mem.get("page", ""))
+        if peer and not d:
+            ask(on.get(), peer)
+
+    def ask(text, peer):
+        keys["note"].config(text=f"Asking {peer['name']}...")
+
+        def done(r):
+            if not win.winfo_exists() or text not in opts:
+                return
+            if isinstance(r, Exception):
+                if on.get() == text:
+                    keys["note"].config(text=f"Couldn't ask {peer['name']}: {r}")
+                return
+            opts.pop(text)
+            offer(text, r, peer, {x: x for x in r["devices"]})
+            if on.get() == text:
+                set_on(st["want"] if st["want"] in opts else f"{text} - all its Stream Decks")
+        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]())), done)
+
+    def devices(r):
+        if win.winfo_exists() and not isinstance(r, Exception):  # (asking Windows what's plugged in takes a moment)
+            offer("This PC", deck, None, {x[1]: text for text, x in r.items()})
+            if st["want"] in opts and on.get() != st["want"]:
+                set_on(st["want"])
+
+    def there(where, peer):
+        prof, page, key, was, new, name, swap = where
+        try:
+            if len(wavs) > 200:
+                raise ValueError("200 sounds at most go to a linked computer's key in one go")
+            spec = {"profile": prof, "ops": [{"op": "add", "page": page[1], "page_name": keys["vars"]["page"].get(), "key": key,
+                                              "files": list(range(len(wavs))), "title": name, "new": new, "swap": swap and
+                                              bool(was) and was["UUID"] == SD_PLAY, "mark": (was or {}).get("mark", "")}]}
+            peer_check_files("edit", peer_proposal("edit", spec, len(wavs)), wavs)
+        except (ValueError, OSError) as e:  # said here: nothing was sent
+            return keys["note"].config(text=f"Not sent: {e}")
+        win.destroy()
+        hub["send"](peer, "edit", wavs, spec)
+        say(f"Sending {len(wavs)} sound(s) to {peer['name']} - how it goes shows in the Linked computers tab.")
+
     def apply():
         if not keys["ready"]():
             return
-        acts = [sd_play(f, clean_name(f.stem)) for f in wavs]
+        where, v = keys["at"](), keys["vars"]
+        mem.update(on=on.get(), prof=where[0], page=v["page"].get(), new=v["new"].get(), swap=v["swap"].get())
+        peer = opts[on.get()][1]
+        if peer:
+            return there(where, peer)
+        acts = [sd_play(f, sound_name(f)) for f in wavs]
+        need = sd_unlike(acts, keys["groups"](where))
+        if not need:
+            return here(acts, where, {})
+        keys["state"]["busy"] = True
+        keys["draw"]()
+        keys["note"].config(text="Listening to the sounds there, to match the similar ones...")
+        ui_background(root, lambda: sd_hear(need), lambda r: here(acts, where, {} if isinstance(r, Exception) else r))
+
+    def here(acts, where, heard):
+        if not win.winfo_exists():  # closed while it listened
+            return
+        keys["state"]["busy"] = False
+        keys["draw"]()
         try:
-            where, got = keys["at"](), []
+            got = []
             if keys["try_put"](acts, where):
-                deck["change"](lambda edit: got.append(keys["put"](edit, acts, where)), f"{len(wavs)} recording(s) on a key")
+                deck["change"](lambda edit: got.append(keys["put"](edit, acts, where, heard)), f"{len(wavs)} recording(s) on a key")
             else:  # all of them are there already: nothing to change, so Stream Deck isn't restarted
                 got.append(0)
         except Exception as e:  # said here: nothing was changed
@@ -566,8 +692,21 @@ def ui_put_sounds(parent, deck, wavs, say):
     go.pack(side="right")
     ttk.Button(bar, text="Cancel", command=win.destroy).pack(side="right", padx=8)
     win.bind("<Escape>", lambda e: win.destroy())
-    keys["start"]()
-    return keys
+    if deck and deck["profiles"]():
+        mem.setdefault("prof", deck["current"]()[0])
+        offer("This PC", deck, None, {})
+        ui_background(root, sd_devices, devices)
+    asks = {}
+    for p in hub["peers"]() if hub else ():  # always said to be a linked one: another computer chose that name
+        t, n = f"{p['name']} (linked computer)", 2
+        while t in asks:
+            t, n = f"{p['name']} (linked computer) #{n}", n + 1
+        asks[t] = (None, p)
+    opts.update(asks)
+    on.trace_add("write", pick)
+    last = next((t for t in asks if str(st["want"]).startswith(f"{t} - ")), None)
+    set_on(st["want"] if st["want"] in opts else last or next(iter(opts), ""))
+    return {**keys, "on": on, "opts": opts}
 
 
 def ui_obs_recordings(page, hub, deck, client, oc, made, private):
@@ -617,7 +756,8 @@ def ui_obs_recordings(page, hub, deck, client, oc, made, private):
     r = row("Then")
     then = ttk.Combobox(r, textvariable=v["then"], state="readonly", width=44)
     then.pack(side="left")
-    routes = lambda: [only] + ([on_key] if deck and deck["profiles"]() else []) + [f"Send to {p['name']}" for p in hub["peers"]()]
+    routes = lambda: [only] + ([on_key] if hub["peers"]() or (deck and deck["profiles"]()) else []) + [
+        f"Send to {p['name']}" for p in hub["peers"]()]
     then.config(values=routes(), postcommand=lambda: then.config(values=routes()))
     note = ttk.Label(box, style="Status.TLabel", wraplength=700, justify="left")
     note.pack(anchor="w", pady=(4, 0))
@@ -718,8 +858,8 @@ def ui_obs_recordings(page, hub, deck, client, oc, made, private):
             say(said)
             if not good:
                 return
-            if route == on_key and deck and win.winfo_exists():  # (closed meanwhile: they're in the folder)
-                st["keys"] = ui_put_sounds(win, deck, good, say)
+            if route == on_key and win.winfo_exists():  # (closed meanwhile: they're in the folder)
+                st["keys"] = ui_put_sounds(win, deck, good, say, hub, oc.setdefault("deck_put", {}))
             elif route.startswith("Send to "):
                 p = next((x for x in hub["peers"]() if f"Send to {x['name']}" == route), None)
                 if not p:

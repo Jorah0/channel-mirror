@@ -1,9 +1,10 @@
 """UI toolkit: theme, tooltips, menus, key grid, cell editing, sound forms (stdlib tkinter only)."""
+import contextlib
 import weakref
 from pathlib import Path
 from .core import AUDIO_EXT
 from .mirror import media_files, natural
-from .deck import SD_FADES, SD_LEVELS, SD_MODES, SD_OBS_DEFAULT, sd_output_choices, sd_set_levels
+from .deck import SD_FADES, SD_LEVELS, SD_MODES, SD_OBS_DEFAULT, SD_UP, sd_output_choices, sd_render, sd_set_levels, sd_verify
 from .setup import ui_mode
 
 
@@ -799,6 +800,14 @@ class DeckGrid:
         self.tile, self.on_click, self.on_double, self.on_menu, self.on_drop, self.tip = (
             tile, on_click, on_double, on_menu, on_drop, tip)
         self.tiles, self.size, self.drag = {}, None, {}
+        self.lines = 3  # of text on a tile
+
+    def fit(self, rows, height):
+        """Tiles as tall (3 lines of text, 2 or 1) as rows of them fit in height; is that another size than now?"""
+        from tkinter import font
+        line = font.Font(root=self.frame, font=UI["small"]).metrics("linespace")
+        was, self.lines = self.lines, next((n for n in (3, 2) if rows * (n * line + 14) <= height), 1)
+        return self.lines != was
 
     def draw(self, cols, rows):
         import tkinter as tk
@@ -823,7 +832,7 @@ class DeckGrid:
                     self.tiles[pos] = w
         for pos, w in self.tiles.items():
             text, bg, fg = self.tile(pos)
-            w.config(text=text, bg=bg, fg=fg,
+            w.config(text=text, bg=bg, fg=fg, height=self.lines,
                      highlightbackground=UI["accent2"] if bg == UI["accent"] else UI["border"])
 
     def _motion(self, e):
@@ -950,6 +959,11 @@ def ui_obs_levels(parent, cfg):
         ttk.Spinbox(grid, textvariable=vals[kind], from_=-60, to=0, increment=1, width=6).grid(row=i, column=1, padx=8)
         ttk.Label(grid, text=f"dB   (default {SD_OBS_DEFAULT[kind]:g})", style="Hint.TLabel").grid(row=i, column=2,
                                                                                             sticky="w")
+    up = tk.BooleanVar(value=SD_UP["on"])
+    ttk.Checkbutton(body, text="Too quiet even at full volume: make a louder copy", variable=up).pack(anchor="w")
+    ttk.Label(body, style="Hint.TLabel", wraplength=460, justify="left", text=(
+        "A wav with every sample only multiplied, so no quality is lost; its peaks stay under -1 dB, so it never clips. The "
+        "original isn't touched. Off = only the keys' volume is changed.")).pack(anchor="w", pady=(0, 12))
     res = [False]
 
     def ok():
@@ -958,8 +972,8 @@ def ui_obs_levels(parent, cfg):
             assert all(-60 <= x <= 0 for x in new.values())
         except (ValueError, AssertionError):
             return messagebox.showerror("My OBS levels", "Each level is a number from -60 to 0 dB.", parent=win)
-        res[0] = new != SD_LEVELS
-        cfg["obs_levels"] = sd_set_levels(new)
+        res[0] = new != SD_LEVELS or up.get() != SD_UP["on"]
+        cfg["obs_levels"] = sd_set_levels({**new, "louder": up.get()})
         win.destroy()
     bar = ttk.Frame(body)
     bar.pack(fill="x")
@@ -977,10 +991,24 @@ def sd_levels_text():
     return "  /  ".join(f"{k} {v:g} dB" for k, v in SD_LEVELS.items())
 
 
-def ui_level_report(parent, rows, names, preset):
-    """List each sound's measured level against its target (rows from sd_level_rows; names: {id(sound): key name}).
-    Returns True when the user presses Tune to apply the listed changes."""
+@contextlib.contextmanager
+def ui_hold(widget):
+    """Nothing else in the window can be clicked while this runs (it keeps drawing itself): for work done on its thread."""
+    widget.grab_set()
+    try:
+        yield
+    finally:
+        widget.grab_release()
+
+
+def ui_level_report(parent, rows, names, preset, act="Apply"):
+    """List each sound's measured level against its target (rows from sd_level_rows; names: {id(sound): key name}). What it
+    would change is verified first - really made and measured (sd_verify) - and can be played, as it is and as it will be.
+    Returns True when the user presses Apply; a change that couldn't be verified is taken out of its row (never applied)."""
+    import shutil
+    import tempfile
     import tkinter as tk
+    import winsound
     from tkinter import ttk
     win = tk.Toplevel(parent)
     win.title("Sound levels")
@@ -991,35 +1019,99 @@ def ui_level_report(parent, rows, names, preset):
     fix = sum(r["new"] is not None for r in rows)
     ok = sum(r["verdict"] == "in range" for r in rows)
     ttk.Label(body, text=f"{len(rows)} sound(s) checked against {preset}: {ok} in range, {fix} to change, "
-                         f"{len(rows) - ok - fix} that can't be fixed with volume (too quiet at full, missing or "
-                         "silent). Levels are dB, loudest channel, silence left out.",
+                         f"{len(rows) - ok - fix} that can't be changed further (as loud as they go, missing or silent). "
+                         "Too loud: the key's volume goes down. Too quiet: it goes up, and where full volume isn't enough a "
+                         "louder copy is made (no quality lost, never clipping; the original stays; My OBS levels turns it "
+                         "off). Levels are dB, loudest channel, silence left out.",
               style="Hint.TLabel", wraplength=900).pack(anchor="w", pady=(0, 8))
-    cols = ("key", "file", "kind", "level", "now", "target", "result")
+    cols = ("key", "file", "kind", "level", "now", "target", "result", "verified")
     tv = ttk.Treeview(body, columns=cols, show="headings", height=min(max(len(rows), 4), 18))
-    for c, h, w in zip(cols, ("Key", "File", "Detected as", "File level", "Plays at now", "Target", "Result"),
-                       (110, 220, 110, 70, 80, 60, 260)):
+    for c, h, w in zip(cols, ("Key", "File", "Detected as", "File level", "Plays at now", "Target", "Result", "Verified: will play at"),
+                       (90, 130, 80, 70, 90, 50, 290, 220)):
         tv.heading(c, text=h)
-        tv.column(c, width=w, stretch=c in ("file", "result"))
+        tv.column(c, width=px(w), stretch=c in ("file", "result", "verified"))
     f = lambda v: "" if v is None else f"{v:.1f}"
     rank = lambda r: (0 if r["new"] is not None else 1 if r["now"] is not None and r["verdict"] != "in range"
                       else 2 if r["now"] is None else 3)  # changes, can't-fix, missing/silent, fine
+    by = {}
     for r in sorted(rows, key=rank):
         se = r["s"].get("Settings", {})
-        tv.insert("", "end", values=(names.get(id(r["s"]), ""), Path(se.get("path", "")).name, r["kind"],
-                                     f(r["level"]), f(r["now"]), f(r["target"]), r["verdict"]))
+        by[tv.insert("", "end", values=(names.get(id(r["s"]), ""), Path(se.get("path", "")).name, r["kind"],
+                                        f(r["level"]), f(r["now"]), f(r["target"]), r["verdict"], ""))] = r
     tv.pack(fill="both", expand=True)
-    res = [False]
+    note = ttk.Label(body, style="Status.TLabel", wraplength=900, justify="left", text=(
+        "Pick a sound and play it, before and after. Nothing is changed until you press Apply."))
+    note.pack(anchor="w", pady=(6, 0))
+    res, st, tmp = [False], {"n": 0}, Path(tempfile.mkdtemp(prefix="cm_levels_"))
     bar = ttk.Frame(body)
     bar.pack(fill="x", pady=(12, 0))
-    go = ttk.Button(bar, text=f"Tune {fix} sound(s)", style="Accent.TButton",
-                    command=lambda: (res.__setitem__(0, True), win.destroy()))
+    go = ttk.Button(bar, style="Accent.TButton", command=lambda: (res.__setitem__(0, True), win.destroy()))
     go.pack(side="right")
-    if not fix:
-        go.state(["disabled"])
     ttk.Button(bar, text="Close", command=win.destroy).pack(side="right", padx=8)
+
+    def stop():
+        st["n"] += 1
+        winsound.PlaySound(None, winsound.SND_PURGE)
+
+    def play(after):
+        """The picked sound, really as it would be played: its file at its volume. The last one pressed plays."""
+        r = by.get((tv.selection() or [""])[0])
+        if not r or r["now"] is None:
+            return note.config(text="Pick a sound in the list first (one that's there and isn't silent).")
+        se = r["s"].get("Settings", {})
+        if after and (r["new"] is None or r.get("after") is None):
+            return note.config(text=r["verdict"] if r["verdict"].startswith("NOT") else
+                               "That one isn't changed, so it plays as it is now." if r["new"] is None else
+                               "That one is still being verified.")
+        path, vol = (r["file"], r["new"]) if after else (se.get("path", ""), se.get("volume", 100))
+        stop()
+        mine = st["n"]
+        name = names.get(id(r["s"]), "") or Path(path).name
+        note.config(text=f"Getting {name} ready...")
+
+        def ready(x):
+            if not win.winfo_exists() or st["n"] != mine:
+                return
+            if isinstance(x, Exception):
+                return note.config(text=f"Can't play it: {x}")
+            note.config(text=f"Playing {name} {'as it will be' if after else 'as it is now'}: "
+                             f"{r['after'] if after else r['now']:.1f} dB (volume {vol}; its first minute at most).")
+            winsound.PlaySound(x, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        ui_background(win, lambda: sd_render(path, vol, tmp / f"{mine}.wav"), ready)
+    for text, cmd in (("Play as it is now", lambda: play(False)), ("Play as it will be", lambda: play(True)), ("Stop", stop)):
+        ttk.Button(bar, text=text, style="Tool.TButton", command=cmd).pack(side="left", padx=(0, 6))
+    tv.bind("<Double-Button-1>", lambda e: play(by.get((tv.selection() or [""])[0], {}).get("after") is not None))
+    todo = [(i, r) for i, r in by.items() if r["new"] is not None]
+
+    def verify(k=0):
+        """One after the other, away from this window's thread; Apply waits for the last."""
+        if k == len(todo):
+            n = sum(r["new"] is not None for _, r in todo)
+            go.config(text=f"{act} {n} verified change(s)" if n else "Nothing to apply")
+            return go.state(["!disabled"] if n else ["disabled"])
+        go.config(text=f"Verifying {k + 1}/{len(todo)}...")
+        i, r = todo[k]
+
+        def done(x):
+            if not win.winfo_exists():  # closed: nothing is applied
+                return
+            if isinstance(x, Exception):
+                r.update(new=None, up=0.0, verdict=f"NOT applied: {x}")
+                tv.set(i, "result", r["verdict"])
+            tv.set(i, "verified", "NOT applied" if isinstance(x, Exception) else
+                   f"plays at {r['after']:.1f} dB, peak {r['peak']:.1f} dB")
+            verify(k + 1)
+        ui_background(win, lambda: sd_verify(r), done)
+    go.state(["disabled"])
+    verify()
     win.bind("<Escape>", lambda e: win.destroy())
     win.grab_set()
     win.wait_window()
+    stop()
+    shutil.rmtree(tmp, ignore_errors=True)
+    if not res[0]:  # nothing of it counts
+        for _, r in todo:
+            r["new"] = None
     return res[0]
 
 

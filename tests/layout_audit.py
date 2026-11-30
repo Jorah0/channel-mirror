@@ -34,13 +34,29 @@ def walk(w):
         yield from walk(c)
 
 
+def squeezed(w, top):
+    """Is this control, or a row it's in, pushed off screen, or cut so that less than half of it shows?"""
+    up = [w]
+    while up[-1] is not top:
+        up.append(up[-1].master)
+    if any(x.winfo_class() == "Toplevel" for x in up[:-1]):  # on a window of its own
+        return False
+    off = [x for x in up[:-1] if not x.winfo_ismapped()]
+    if off:  # left out on purpose: not placed at all, or on another tab (or a hidden pane) of its own
+        return not any(x.winfo_manager() in ("", "notebook") for x in off)
+    x0, y0 = w.winfo_rootx(), w.winfo_rooty()
+    x1, y1 = x0 + w.winfo_width(), y0 + w.winfo_height()
+    for a in up[1:]:
+        if a.winfo_class() == "Canvas":  # what scrolls is reached by scrolling
+            return False
+        x0, y0 = max(x0, a.winfo_rootx()), max(y0, a.winfo_rooty())
+        x1, y1 = min(x1, a.winfo_rootx() + a.winfo_width()), min(y1, a.winfo_rooty() + a.winfo_height())
+    return x1 - x0 < w.winfo_width() / 2 or y1 - y0 < w.winfo_height() / 2
+
+
 def lost(top):
-    out = []
-    for w in walk(top):
-        if isinstance(w, CONTROLS) and not w.winfo_ismapped() and w.master.winfo_ismapped():
-            label = (str(w.cget("text")) if "text" in w.keys() else "") or type(w).__name__
-            out.append(label[:28])
-    return out
+    return [((str(w.cget("text")) if "text" in w.keys() else "") or type(w).__name__)[:28]
+            for w in walk(top) if isinstance(w, CONTROLS) and squeezed(w, top)]
 
 
 def tour():
@@ -60,6 +76,15 @@ def tour():
                 r.update()
                 if lost(tab):
                     found[f"{name} / {g}"] = lost(tab)
+        elif name == "Stream Deck soundboard":  # every deck (a tall one needs the most room), its page and a new profile
+            V = cm.held["soundboard"].view
+            for d in list(cm.sd_devices()):
+                V["device"].set(d)
+                for p in dict.fromkeys((V["onto"].get(), V["new"])):
+                    V["onto"].set(p)
+                    r.update()
+                    if lost(tab):
+                        found[f"{name} / {d[:24]} / {p[:20]}"] = lost(tab)
         elif lost(tab):
             found[name] = lost(tab)
     # the sidebar: every page's item shown whole inside it (above the status bar), its own controls on screen, and
@@ -79,6 +104,10 @@ def tour():
     r.destroy()
 
 
+cm.held = {}
+real_devices, real_board = cm.sd_devices, cm.streamdeck_tab
+cm.sd_devices = lambda *a, **k: {**real_devices(*a, **k), "Test 3x4": ("m", "t1", 3, 4), "Test 8x4": ("m", "t2", 8, 4)}
+cm.streamdeck_tab = lambda *a, **k: cm.held.setdefault("soundboard", real_board(*a, **k))
 LOST = []
 real_mainloop = tk.Tk.mainloop
 tk.Tk.mainloop = lambda self, n=0: (self.after(800, tour), real_mainloop(self, n))[1]

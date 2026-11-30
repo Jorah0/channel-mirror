@@ -96,7 +96,7 @@ cm.SD_DIR, cm.SD_BACKUPS, cm.OBS_DIR = tmp / "B_SD", tmp / "B_backups", tmp / "B
 b_vts = make_vts(tmp / "B_VTS", "Fox")
 cm.VTS_ASSETS, cm.vts_assets = b_vts, lambda: []
 pushed = []
-cm.sd_push = lambda writes, folders, sd_dir=None, backups=None: (
+cm.sd_push = lambda writes, folders, sd_dir=None, backups=None, was=None: (
     pushed.append(sorted(writes)), cm.sd_save(writes, folders, tmp / "B_SD", tmp / "B_backups"))[1]
 cm.sd_start, cm.sd_running, cm.sd_connected = (lambda: None), (lambda: False), (lambda: set())
 cm.SETTINGS = tmp / "b_settings.json"

@@ -140,9 +140,48 @@ choose(combo(imp, has="Folder: Old"), "Folder: Old")
 assert text(g, "1,0").endswith("(in use)"), text(g, "1,0")
 click(g, "2,1")  # folder 2: inside Old
 assert text(g, "2,1") == "Folder 2", text(g, "2,1")
+# with Tune ticked, the levels are shown, verified and playable first: Close = nothing is imported
+tune = next(c for c in walk(imp) if isinstance(c, ttk.Checkbutton) and str(c.cget("text")).startswith("Tune each sound"))
+tune.invoke()
+real_rows = cm.sd_level_rows
+cm.sd_level_rows = lambda ss, heard, preset="": [dict(s=s, kind="effect", level=-10.0, now=-10.0, target=-20.0, new=32, up=0.0,
+                                                      verdict="too loud") for s in ss]
+cm.sd_verify = lambda r: r.update(file=r["s"]["Settings"]["path"], after=-19.9, peak=-9.0)
+
+
+def close_levels():
+    w = next((x for x in app.windows() if x.title() == "Sound levels"), None)
+    app.button("Close", w).invoke() if w else app.root.after(50, close_levels)
+
+
+scaled = []
+real_report = cm.ui_level_report
+cm.ui_level_report = lambda parent, rows, names, preset: scaled.extend(rows) or real_report(parent, rows, names, preset)
+app.root.after(50, close_levels)
+app.button("Import", imp).invoke()
+assert {r["new"] for r in scaled} == {None} and all(abs(r["target"] + 26.02) < 0.1 for r in scaled)  # (closed; 50 % is in the goal)
+cm.ui_level_report = real_report
+assert not deck["pending"]() and any("Not imported" in str(x.cget("text")) for x in walk(imp) if isinstance(x, ttk.Label))
+# checked already and nothing changed since: not shown a second time at Import
+shown = []
+cm.ui_level_report = lambda parent, rows, names, preset, act="Apply": [r.update(file=r["s"]["Settings"]["path"]) for r in rows] and (
+    shown.append(act) or True)
+app.button("Check levels...", imp).invoke()
+app.button("Import", imp).invoke()
+assert len(shown) == 1 and "Import" in shown[0] and deck["pending"](), shown
+app.button("Undo", imp).invoke()
+assert not deck["pending"]()
+choose(combo(imp, has="Folder: Old"), "Page 1")  # (picked again, as they were: one on each page)
+click(g, "2,1")
+choose(combo(imp, has="Folder: Old"), "Folder: Old")
+click(g, "2,1")
+cm.ui_level_report = real_report
+cm.sd_level_rows = real_rows
+tune.invoke()
 app.button("Import", imp).invoke()
 pend = deck["pending"]()
 main, inner = pend[pA]["Controllers"][0]["Actions"], pend[pOld]["Controllers"][0]["Actions"]
+# (sounds that share no name: the folders are called after the folder on disk)
 assert cm.sd_title(main["2,1"]) == "Boom Pack" and cm.sd_title(inner["2,1"]) == "Boom Pack 2"
 assert cm.sd_title(inner["2,0"]) == "Boom Pack 3" and cm.sd_title(inner["1,0"]) == "old1"  # nothing overwritten
 order, modes, vols = [], set(), set()
@@ -195,7 +234,7 @@ print("mover copy ok")
 # ---- Key mover: move within Beta's page onto a key in use -> next free; then undo
 mv = app.tab("Key mover")
 choose(combo(mv, R["prof"]), beta)
-before = json.dumps(deck["pending"]().get(pB), sort_keys=True)
+before = json.dumps(deck["page"](pB), sort_keys=True)
 click(rg, "2,1")  # the copied sound "a"
 choose(combo(mv, L["prof"]), beta)
 click(lg, "0,0")  # target: key 1,1 is in use (STOP) -> the next free key after it
@@ -205,7 +244,7 @@ assert "2,1" not in bk and cm.sd_title(bk["0,0"]) == "STOP"
 landed = [k for k, a in bk.items() if cm.sd_title(a) == "a"]
 assert landed and landed[0] not in ("0,0",), bk.keys()
 app.button("Undo", mv).invoke()
-assert json.dumps(deck["pending"]().get(pB), sort_keys=True) == before
+assert json.dumps(deck["page"](pB), sort_keys=True) == before and pB not in deck["pending"]()  # (as it was sent)
 assert not app.errors, app.errors
 print("mover move + undo ok")
 
@@ -215,7 +254,7 @@ def status_of():
     return next(lb for lb in walk(mv) if isinstance(lb, ttk.Label) and "Status" in str(lb.cget("style"))).cget("text")
 
 
-fkey = next(k for k, a in deck["pending"]()[pB]["Controllers"][0]["Actions"].items() if a.get("UUID") == cm.SD_FOLDER)
+fkey = next(k for k, a in deck["keys"](pB).items() if a.get("UUID") == cm.SD_FOLDER)
 choose(combo(mv, R["prof"]), beta)
 choose(combo(mv, L["prof"]), beta)
 choose(combo(mv, L["page"]), next(n for n, _ in L["pages"]() if n.startswith("Folder: Old")))

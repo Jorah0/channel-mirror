@@ -4,6 +4,7 @@ import shutil
 import sys
 from pathlib import Path
 from .core import secret_keep, secret_read, settings_put
+from .deck import sd_hear
 from .install import installed
 from .link import (
     LINK_EXT,
@@ -22,8 +23,11 @@ from .link import (
 )
 from .peers import (
     LinkServer,
+    PEER_ADDS,
     PEER_ASK,
+    PEER_BYTES,
     PEER_DAYS,
+    PEER_GAP,
     PEER_KINDS,
     link_default_target,
     link_fetch,
@@ -74,7 +78,9 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         peers.append(dict(p, secret=s_) if s_ else dict(p, secret="", since=0, kept=p))
     old_plain = any(p.get("secret") and not str(p["secret"]).startswith("dpapi:") for p in lc["peers"])
     events = queue.Queue()  # from the server threads to this one
-    st = {"server": None}
+    # what each linked computer put on keys here unasked since the start: {id: (sounds, bytes, when last)}; hearing: those
+    # whose sounds are being listened to before they're added
+    st = {"server": None, "adds": {}, "hearing": set()}
     v = {"port": tk.StringVar(value=str(lc.get("port", LINK_PORT))),
          "code": tk.StringVar(value=f"{secrets.randbelow(10 ** 8):08d}"),  # new each start, never saved
          "pair": tk.StringVar(), "make_to": tk.StringVar(value=LINK_TARGETS["import"]),
@@ -432,9 +438,27 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                "into VTube Studio's Backgrounds folder (nothing there is overwritten) and a window here asks which Stream "
                "Deck folder or randomizer gets them. Nothing closes or restarts until you press Bind there.")
 
+    sd_v = tk.BooleanVar()  # the selected computer's sounds go onto Stream Deck keys here with no Accept: off unless on
+
+    def sd_allow():
+        p = chosen()
+        if not p:
+            return sd_v.set(False)
+        p["sd"] = sd_v.get()
+        act(p, f"may {'' if p['sd'] else 'not '}add sounds to Stream Deck keys on this PC" + ("" if p["sd"] else " by itself"))
+        save()
+    sd_cb = ttk.Checkbutton(kf, text="May add sounds to Stream Deck keys here (no Accept; Stream Deck restarts for a moment)",
+                            variable=sd_v, command=sd_allow)
+    sd_cb.pack(anchor="w", pady=(0, 4))
+    Tip(sd_cb, "For the selected linked computer only, off unless you turn it on. It can only add sound files: to a folder, "
+               "randomizer, Multi Action or sound key, or on empty keys - with the settings of the sounds there, as one undo. "
+               "Replacing, renaming, clearing or copying keys is still asked about here, and so is adding while editor "
+               "changes here aren't sent yet.")
+
     def show_may(p):
         obs_v.set(bool(p and p.get("obs")))
         bg_v.set(bool(p and p.get("bg")))
+        sd_v.set(bool(p and p.get("sd")))
     ptv.bind("<<TreeviewSelect>>", lambda e: show_may(peer_by((ptv.selection() or [""])[0])), add="+")
     if home is not None:  # everything for the selected computer, and what's going back and forth
         class Both:  # messages show in the Link tab and the Linked computers tab
@@ -477,7 +501,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                    ("Stop there", lambda: (p := chosen()) and out(p, "record", [], {"action": "stop"}))]
         for i, (text, fn) in enumerate(buttons + [(t, lambda f=f: (p := chosen()) and f(p))
                                                   for t, f in provide.get("jump", [])]):
-            ttk.Button(tools, text=text, style="Tool.TButton", command=fn).grid(row=i // 3, column=i % 3, sticky="ew",
+            ttk.Button(tools, text=text, style="Tool.TButton", command=fn).grid(row=i // 2, column=i % 2, sticky="ew",
                                                                                 padx=(0, 6), pady=2)
         inf = ttk.LabelFrame(hr, text="What's on it")
         inf.pack(fill="both", expand=True, pady=(10, 0))
@@ -681,31 +705,86 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         where = ({"edit": "Stream Deck keys", "record": "Screen recorder", "obs": "OBS"}.get(x["target"])
                  or LINK_TARGETS[x["target"]])
         act(p, f"a proposal arrived for {where}")
-        # backgrounds from a computer ticked for it: no question, and nothing it asked for beyond putting them in
-        direct = (x["target"] == "vts" and x["files"] and p and p.get("bg") is True and "room" in provide
-                  and provide["room"](x["files"]))
-        spec = dict(x["spec"], direct=True) if direct else x["spec"]
-        ok, why = direct or ui_proposal(page, f"From {name} (linked computer) - for {where}",
-                                        peer_summary(x["target"], spec, x["files"]) +  # + what exactly, here
-                                        (provide["here"](x["target"], spec) if "here" in provide else [])), ""
-        if ok:
+        op = x["spec"]["ops"][0] if x["target"] == "edit" else {}
+        adds = op.get("op") == "add"
+        # from a computer ticked for it, no question: backgrounds (nothing it asked for beyond putting them in), and sounds
+        # added to a key
+        def unasked():  # (asked again right before they're added: a lot can change while they're listened to)
+            q = peer_by(p["id"])
+            return bool(q and q.get("sd") is True and "calm" in provide and provide["calm"]())
+
+        def asked():
+            lines = peer_summary(x["target"], x["spec"], x["files"])
             try:
-                deliver(x["target"], keep_files(x["files"]), spec, p)
-                why = "they're in its VTube Studio; it asks there where to bind them" if direct else ""
+                lines += provide["here"](x["target"], x["spec"]) if "here" in provide else []  # what exactly, here
+            except Exception:  # (what's wrong with it is said when it's applied)
+                pass
+            return ui_proposal(page, f"From {name} (linked computer) - for {where}", lines)
+        n, size, last = st["adds"].get(p["id"], (0, 0, -1e9)) if p else (0, 0, 0)
+        n, size = n + len(x["files"]), size + sum(Path(f).stat().st_size for f in x["files"] if Path(f).is_file())
+        direct = x["files"] and p and (
+            x["target"] == "vts" and p.get("bg") is True and "room" in provide and provide["room"](x["files"])
+            or adds and not op["swap"] and unasked() and n <= PEER_ADDS and size <= PEER_BYTES
+            and time.monotonic() - last >= PEER_GAP and p["id"] not in st["hearing"])
+        spec = dict(x["spec"], direct=True) if direct else x["spec"]
+        ok = direct or asked()
+
+        kept = []
+
+        def done(ok, why):
+            act(p, f"{'put in' if ok and direct else 'accepted' if ok else 'declined'} here ({where})" + (
+                f" - {why}" if not ok and why else ""))
+            if p:
+                run(lambda: peer_result(p, lc["me"], x["batch"], ok, why or ("Accepted" if ok else "Declined")),
+                    lambda r: None)
+
+        def apply(work):
+            try:
+                said = work()
                 status.config(text=f"Accepted from {name}: {where}.")
             except Exception as e:
-                ok, why = False, f"couldn't be applied here: {e}"
-                status.config(text=f"From {name}: {why}")
-        else:
+                status.config(text=f"From {name}: couldn't be applied here: {e}")
+                for f in kept if direct and adds else ():  # nobody here asked for them
+                    Path(f).unlink(missing_ok=True)
+                return done(False, "couldn't be applied here: " + (str(e) if isinstance(e, ValueError) else "something went wrong"))
+            done(True, "they're in its VTube Studio; it asks there where to bind them" if direct and not adds else
+                 said if isinstance(said, str) else "")
+        if not ok:
             for f in x["files"]:
                 if Path(f).is_relative_to(LINK_INBOX):
                     Path(f).unlink(missing_ok=True)
             status.config(text=f"Declined what {name} sent ({where}).")
-        act(p, f"{'put in' if ok and direct else 'accepted' if ok else 'declined'} here ({where})" + (
-            f" - {why}" if not ok and why else ""))
-        if p:
-            run(lambda: peer_result(p, lc["me"], x["batch"], ok, why or ("Accepted" if ok else "Declined")),
-                lambda r: None)
+            return done(False, "")
+        if not adds:
+            return apply(lambda: deliver(x["target"], keep_files(x["files"]), spec, p))
+        if direct:
+            st["adds"][p["id"]] = n, size, time.monotonic()
+        try:
+            files = keep_files(x["files"])
+        except OSError as e:
+            status.config(text=f"From {name}: couldn't be kept here: {e}")
+            return done(False, "couldn't be kept here")
+        kept += files
+        try:
+            need = provide["unheard"](files, spec)
+        except Exception:  # (what's wrong with it is said when it's applied)
+            need = []
+
+        def add(r):
+            nonlocal direct
+            st["hearing"].discard(p and p["id"])
+            sp = spec
+            if direct and not unasked():  # what let it through isn't so any more: asked after all
+                if not asked():
+                    for f in files:
+                        Path(f).unlink(missing_ok=True)
+                    return done(False, "")
+                sp, direct = x["spec"], False  # (accepted now)
+            apply(lambda: deliver("edit", files, dict(sp, heard=None if isinstance(r, Exception) else r), p))
+        if need:  # the sounds there are listened to first, away from this window's thread
+            st["hearing"].add(p and p["id"])
+            return run(lambda: sd_hear(need), add)
+        add(None)
 
     # receive
     rf = ttk.LabelFrame(right, text="Receive from other devices  (home network)")

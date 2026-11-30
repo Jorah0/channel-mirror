@@ -7,7 +7,8 @@ import threading
 import time
 from pathlib import Path
 from .core import secret_keep, secret_read, settings_put
-from .deck import sd_sounds, sd_title
+from .deck import sd_name, sd_sounds
+from .mirror import sound_name
 from .link import link_public_network
 from .music import MusicOut, SoundFeed, music_title
 from .peers import PEER_ASK, peer_name
@@ -278,9 +279,9 @@ def remote_tab(page, cfg, parts):
                 snd = [s for s in sd_sounds(kp[k]) if (s.get("Settings") or {}).get("path")] if kp[k] else []
                 if snd:
                     f = Path(snd[0]["Settings"]["path"])
-                    items.append((peer_name(sd_title(kp[k]).replace("\n", " "), 60) or f.stem, f))
+                    items.append((peer_name(sd_name(kp[k]), 60) or f.stem, f))
         elif src == DECK_SB:
-            items = [(peer_name(x.get("title") or Path(x["path"]).stem, 60), Path(x["path"]))
+            items = [(peer_name(x.get("title") or sound_name(x["path"]), 60), Path(x["path"]))
                      for x in list(parts["sound"].sounds)]
         items = items[:500]
         rev = hashlib.sha256(json.dumps([[n, str(f)] for n, f in items]).encode()).hexdigest()[:16]

@@ -104,6 +104,7 @@ class Cdp:
 # the fakes, and the app's settings: a playlist, OBS's port / password, VTube Studio's API port
 songs = [tone(tmp / "Intro song.wav", 330, 3.0), tone(tmp / "Second song.wav", 440, 3.0)]
 boom, hum = tone(tmp / "boom.wav", 600, 1.0), tone(tmp / "hum.wav", 220, 1.0)
+bare = tone(tmp / "big_laugh_both.wav", 500, 1.0)
 fake_obs, fake_vts = FakeObs("pw-remote"), FakeVts()
 app = App({"obs": {"password": "pw-remote", "port": fake_obs.port},
            "music": {"playlists": [{"name": "Stream mix", "songs": [{"path": str(s)} for s in songs]}]},
@@ -118,7 +119,7 @@ pg.parent.mkdir(parents=True)
 (prof / "manifest.json").write_text(json.dumps({"Device": {"Model": "20GBA9901", "UUID": "dev"}, "Name": "Live deck",
                                                 "Pages": {"Current": "page1", "Default": "x", "Pages": ["page1"]}}))
 pg.write_text(json.dumps({"Controllers": [{"Type": "Keypad", "Actions": {
-    "1,0": cm.sd_play(hum, "Hum key"), "0,0": cm.sd_play(boom, "Boom key"),
+    "1,0": cm.sd_play(hum, "Hum key"), "0,0": cm.sd_play(boom, "Boom key"), "1,1": cm.sd_play(bare),
     "2,0": {"UUID": "com.elgato.streamdeck.system.website", "Settings": {"path": "https://example.com"}}}}]}))
 cm.sd_devices = lambda *a, **k: {"x": ("20GBA9901", "dev", 3, 2)}
 FAKE_REC = "import sys; sys.stdin.read(1); open(sys.argv[1], 'wb').write(b'\\0\\0\\0\\x18ftypmp42' + bytes(4000))"
@@ -260,7 +261,7 @@ try:
     # the Deck showing a Stream Deck page instead: its sound keys, in key order (the website key isn't one)
     choice = next(c for c in Rm["choices"]() if c.startswith("Live deck"))
     Rm["vars"]["deck"].set(choice)
-    must(lambda: texts("#grid .tile") == ["Boom key", "Hum key"], 15, "Stream Deck page on the phone")
+    must(lambda: texts("#grid .tile") == ["Boom key", "Hum key", "Big Laugh"], 15, "Stream Deck page on the phone")
     click("#to button", "OBS feed")
     click("#grid .tile", "Hum key")
     must(lambda: fed[-1] == "hum.wav", 10, "a page's key played")

@@ -43,8 +43,9 @@ def mover_tab(page, deck):
         r = ttk.Frame(f)
         r.pack(fill="x")
         ttk.Label(r, text="Profile").pack(side="left")
-        ttk.Combobox(r, textvariable=s["prof"], values=deck["profiles"](), state="readonly", width=46).pack(
-            side="left", padx=6)
+        s["prof_cb"] = ttk.Combobox(r, textvariable=s["prof"], values=deck["profiles"](), state="readonly", width=46,
+                                    postcommand=lambda: s["prof_cb"].config(values=deck["profiles"]()))
+        s["prof_cb"].pack(side="left", padx=6)
         r2 = ttk.Frame(f)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="Page").pack(side="left")

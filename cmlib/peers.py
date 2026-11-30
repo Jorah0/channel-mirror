@@ -542,6 +542,11 @@ PEER_JSON, PEER_REPLY = 1 << 20, 32 << 20  # largest proposal / reply
 PEER_TARGETS = ("import", "vts", "soundboard", "mirror", "files", "edit", "record", "music", "obs")
 
 
+# what a computer ticked for it may add to keys here unasked, till the app is started again: sounds, bytes; and the seconds
+# between two times (Stream Deck restarts for each). Beyond that it's asked about here.
+PEER_ADDS, PEER_BYTES, PEER_GAP = 1000, 2 * 1024 ** 3, 10
+
+
 PEER_SAFE = {SD_PLAY, SD_STOP, SD_FOLDER, SD_PARENT, SD_VTS_HOTKEY, *(u for u in SD_KINDS.values() if u)}
 
 
@@ -1180,7 +1185,7 @@ def peer_proposal(target, spec, n):
         return x
 
     def key(x):
-        if not isinstance(x, str) or not re.fullmatch(r"\d{1,2},\d{1,2}", x):
+        if not isinstance(x, str) or not re.fullmatch(r"(0|[1-9][0-9]?),(0|[1-9][0-9]?)", x):  # one way to write each key
             raise ValueError("A key in the proposal isn't a key")
         return x
 
@@ -1267,8 +1272,10 @@ def peer_proposal(target, spec, n):
     if not isinstance(ops, list) or not 0 < len(ops) <= 500:
         raise ValueError("No changes in the proposal")
     out = []
-    fields = {"sounds": ("files", "title"), "title": ("title",), "clear": (), "put": ("action", "pages", "sounds",
-                                                                                         "icons")}
+    fields = {"sounds": ("files", "title"), "title": ("title",), "clear": (), "put": ("action", "pages", "sounds", "icons"),
+              "add": ("files", "title", "new", "swap", "mark")}
+    if any(isinstance(o, dict) and o.get("op") == "add" for o in ops) and len(ops) > 1:
+        raise ValueError("Sounds added to a key come on its own")
     for o in ops:
         if not isinstance(o, dict) or o.get("op") not in fields:
             raise ValueError(f"Unknown change '{peer_name(o.get('op') if isinstance(o, dict) else o, 30)}'")
@@ -1277,6 +1284,12 @@ def peer_proposal(target, spec, n):
              "key": key(o.get("key"))}
         if o["op"] == "sounds":
             c.update(files=files(o.get("files")), title=text(o.get("title", ""), 60))
+        elif o["op"] == "add":  # sounds onto a key, whatever it is there (sd_bind) - while it's the one that was seen
+            if o.get("new") not in ("key", "folder", "random") or not isinstance(o.get("mark"), str) or not re.fullmatch(
+                    r"([0-9a-f]{16})?", o["mark"]):
+                raise ValueError("A key in the proposal isn't a key")
+            c.update(files=files(o.get("files")), title=text(o.get("title", ""), 20), new=o["new"], swap=flag(o.get("swap")),
+                     mark=o["mark"])
         elif o["op"] == "title":
             c["title"] = text(o.get("title"), 60)
         elif o["op"] == "put":  # a whole key copied from the other PC (Key mover): sounds, icons, folder pages
@@ -1331,6 +1344,13 @@ def peer_summary(target, spec, files):
                            (f", named '{o['title']}'" if o["title"] else ""))
             elif o["op"] == "title":
                 out.append(k + f"name it '{o['title']}'")
+            elif o["op"] == "add":
+                fs = [names[i] for i in o["files"]]
+                what = f"{len(fs)} sound(s) ({', '.join(fs[:4])}{' ...' if len(fs) > 4 else ''})"
+                each = {"key": "a key each", "folder": f"in a new folder '{o['title']}'", "random": f"a new randomizer "
+                        f"'{o['title']}'"}[o["new"]]
+                out.append(k + (f"{what} played instead of its sound" if o["swap"] else
+                                f"{what} added to it (if it's empty: {each}), with the settings of the sounds there"))
             elif o["op"] == "put":
                 fp = (f", {len(o['pages'])} folder page(s)" if o["pages"] else "") + (
                     f", {len(o['icons'])} icon(s)" if o["icons"] else "")
@@ -1408,7 +1428,57 @@ def peer_apply(kp, ops, files, new_page=None):
 def peer_key(a):
     """A key as a linked computer sees it when browsing: its name, kind and sound file names (no paths)."""
     return {"title": sd_title(a), "kind": sd_kind(a), "sounds": [Path(s.get("Settings", {}).get("path", "")).name
-                                                                for s in sd_sounds(a)]}
+                                                                for s in sd_sounds(a)], "uuid": a.get("UUID", "")}
+
+
+def peer_mark(key):
+    """A key as a linked computer saw it (peer_key), in short: what's sent for it is only done while it's still that key.
+    "" = an empty one."""
+    import hashlib
+    return hashlib.sha256(json.dumps([str(key.get(k, "")) for k in ("title", "kind", "uuid")]).encode()).hexdigest()[:16] \
+        if key else ""
+
+
+def peer_deck(listing):
+    """A linked computer's Stream Deck (what it answered to browse) the way the key window reads this PC's: {"profiles",
+    "pages", "keys", "grid", "device"}, and "devices" = its Stream Decks. ValueError: it's too old to say what its keys are."""
+    import re
+    some = lambda x, kind: x if isinstance(x, kind) else kind()
+    profs = {p["profile"]: p for p in some(listing.get("deck"), list) if isinstance(p, dict)
+             and p.get("profile") and isinstance(p["profile"], str)}
+    pages = {lb: [pg for pg in some(p.get("pages"), list) if isinstance(pg, dict)] for lb, p in profs.items()}
+    read, left, cut = {}, [0], lambda x: str(x)[:200]
+
+    def keys(at):
+        if at in read:
+            return read[at]
+        out = read[at] = {}
+        for pos, k in some(pages[at[0]][at[1]].get("keys"), dict).items():
+            if re.fullmatch(r"(\d|1[0-5]),(\d|1[0-5])", pos) and isinstance(k, dict):
+                if "uuid" not in k:
+                    raise ValueError("Channel Mirror is older there - update it first")
+                n = re.search(r" x(\d{1,3})$", str(k.get("kind", "")))
+                snd = [{"UUID": SD_PLAY, "Settings": {"path": x[:200]}} for x in some(k.get("sounds"), list)[
+                    :max(0, min(999, 20000 - left[0]))] if isinstance(x, str)]
+                left[0] += len(snd)
+                n = int(n[1]) if n else 0
+                out[pos] = {**(snd[0] if snd else {}), "UUID": k["uuid"], "Name": cut(k.get("kind", "")), "States": [
+                    {"Title": cut(k.get("title", ""))}], "mark": peer_mark(k),
+                    "Actions": [{"Actions": snd[:n] + [{"UUID": SD_PLAY}] * (n - len(snd))}]}
+        return out
+
+    def grid(lb):
+        g = some(profs[lb].get("grid"), list)
+        return tuple(min(16, max(1, x)) for x in g) if len(g) == 2 and all(type(x) is int for x in g) else (5, 3)
+    for lb in pages:
+        for i in range(len(pages[lb])):
+            keys((lb, i))  # (an older one: said now, not at a click)
+            if sum(map(len, read.values())) > 20000:
+                raise ValueError("It has too many keys to show here")
+    return {"profiles": lambda: list(profs), "keys": keys, "grid": grid,
+            "pages": lambda lb: [(str(pg.get("name", "")), (lb, i)) for i, pg in enumerate(pages[lb])],
+            "device": lambda lb: str(profs[lb].get("device", "")),
+            "devices": [peer_name(d["name"]) for d in some(listing.get("devices"), list) if isinstance(d, dict) and d.get("name")]}
 
 
 def link_token():

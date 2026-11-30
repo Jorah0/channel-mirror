@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 from .core import FFMPEG_DIR, NO_WINDOW
-from .mirror import clean_name, probe
+from .mirror import clean_name, probe, sound_name, sounds_name
 
 
 # --- Stream Deck soundboard: sounds -> Play Audio actions in an importable .streamDeckProfile ---
@@ -26,6 +26,9 @@ SD_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "Elgato" / "StreamDeck
 
 
 SD_OUT = FFMPEG_DIR.parent / "Stream Deck profiles"
+
+
+SD_LOUD = FFMPEG_DIR.parent / "Louder copies"  # of sounds that are too quiet even at full volume (sd_louder)
 
 
 SD_BACKUPS = FFMPEG_DIR.parent / "Stream Deck backups"
@@ -77,6 +80,11 @@ def sd_connected():
     return ids
 
 
+def sd_look_again():
+    """What's plugged in is asked again next time (sd_connected)."""
+    _plugged.clear()
+
+
 def sd_devices(sd_dir=None, plugged=None):
     """Stream Decks found in the user's own profiles, connected ones first:
     {label: (model, device id, cols, rows)}. Device ids look like @(1)[vendor/product/serial] (USB ids, decimal)."""
@@ -124,28 +132,38 @@ def sd_key(text, cols, rows):
     return c - 1, r - 1
 
 
-def sd_layout(sounds, keys, cols, rows):
+def sd_layout(sounds, keys, cols, rows, notes=None):
     """{(col, row): (kind, title, [sounds])}. Sounds sharing a "key" ('col,row') go on that key as one action;
-    keys = {'col,row': {"kind": SD_KINDS name, "title": key name}}. Sounds with no key each get the next free
-    key (left to right, top to bottom) as a single sound."""
-    out = {}
+    keys = {'col,row': {"kind": one of SD_STORE, "title": key name - blank: named after its sounds}}. Sounds with no key each
+    get the next free key (left to right, top to bottom) as a single sound. ValueError for what can't be; with notes = a
+    list, that's only said in it and the rest is laid out all the same (for showing it)."""
+    def bad(text):
+        if notes is None:
+            raise ValueError(text)
+        notes.append(text)
+    out, loose = {}, []
     for s in sounds:
-        k = sd_key(s.get("key", ""), cols, rows)
-        if k:
-            out.setdefault(k, []).append(s)
+        try:
+            k = sd_key(s.get("key", ""), cols, rows)
+        except ValueError as e:
+            bad(str(e))
+            continue
+        out.setdefault(k, []).append(s) if k else loose.append(s)
     for pos, group in out.items():
         cfg = keys.get(f"{pos[0] + 1},{pos[1] + 1}", {})
         kind = cfg.get("kind", "Single sound")
         if kind == "Single sound" and len(group) > 1:
-            raise ValueError(f"Key {pos[0] + 1},{pos[1] + 1} has {len(group)} sounds: make it a Multi or Random Action")
-        out[pos] = (kind, cfg.get("title") or (group[0]["title"] if len(group) == 1 else kind), group)
+            bad(f"Key {pos[0] + 1},{pos[1] + 1} has {len(group)} sounds: make it a Multi Action, Random Action or Folder")
+            kind = "Random Action"
+        out[pos] = (kind, cfg.get("title") or (group[0]["title"] if len(group) == 1 else sounds_name(
+            [s["path"] for s in group], more=True)), group)
     free = (p for p in ((c, r) for r in range(rows) for c in range(cols)) if p not in out)
-    for s in sounds:
-        if not sd_key(s.get("key", ""), cols, rows):
-            p = next(free, None)
-            if p is None:
-                raise ValueError(f"Not enough free keys on the {cols} x {rows} deck for the unmapped sounds")
-            out[p] = ("Single sound", s["title"], [s])
+    for s in loose:
+        p = next(free, None)
+        if p is None:
+            bad(f"Not enough free keys on the {cols} x {rows} deck for the unmapped sounds")
+            break
+        out[p] = ("Single sound", s["title"], [s])
     return out
 
 
@@ -184,6 +202,26 @@ def sd_wrap(kind, title, plays):
             "Resources": None, "Settings": {}, "State": 0, "States": [{"Title": title}], "UUID": SD_KINDS[kind]}
 
 
+SD_STORE = (*SD_KINDS, "Folder")  # how sounds can be stored on a key
+
+
+def sd_new_key(kind, title, acts, cols, rows):
+    """A key that stores these sounds (Play Audio actions) as one of SD_STORE: (action, [(page id, page json)] - a folder's
+    page). ValueError when it can't hold them."""
+    if not acts:
+        raise ValueError("There's no sound for that key")
+    if kind == "Folder":
+        key, pid, page, left = sd_folder(title, acts, cols, rows)
+        if left:
+            raise ValueError(f"A folder on this deck holds {cols * rows - 1} sounds, and these are {len(acts)}")
+        return key, [(pid, page)]
+    if SD_KINDS[kind]:
+        return sd_wrap(kind, title, acts), []
+    if len(acts) > 1:
+        raise ValueError(f"It has {len(acts)} sounds: a Multi Action, Random Action or Folder holds several")
+    return dict(acts[0], States=[{"Title": title}]), []
+
+
 def sd_profile_files(name, device, sounds, keys, folders=None):
     """({archive path: json}, {audio path: resource id}) for a one-page profile, in Stream Deck's export layout.
     folders = {"title", "per"}: instead of the key mapping, every sound gets its own key inside folders of `per`
@@ -210,12 +248,8 @@ def sd_profile_files(name, device, sounds, keys, folders=None):
             sub[f"{base}/Profiles/{pid.upper()}/manifest.json"] = pg
     else:
         for (c, r), (kind, title, group) in sd_layout(sounds, keys, cols, rows).items():
-            if SD_KINDS[kind]:
-                act = sd_wrap(kind, title, [play(s) for s in group])
-            else:
-                act = play(group[0])
-                act["States"] = [{"Title": title}]
-            actions[f"{c},{r}"] = act
+            actions[f"{c},{r}"], made = sd_new_key(kind, title, [play(s) for s in group], cols, rows)
+            sub.update({f"{base}/Profiles/{pid.upper()}/manifest.json": pg for pid, pg in made})
     files = {
         "package.json": {"AppVersion": "7.3.0", "DeviceModel": model, "DeviceSettings": None, "FormatVersion": 1,
                          "OSType": "Windows", "OSVersion": "10.0", "RequiredPlugins": [
@@ -325,6 +359,12 @@ def sd_title(action):
     return st[min(int(action.get("State") or 0), len(st) - 1)].get("Title") or ""
 
 
+def sd_name(action):
+    """What a key is listed as: its own name, or else its sounds' (from their files). "" for a nameless other key."""
+    paths = [p for s in sd_sounds(action) if (p := (s.get("Settings") or {}).get("path"))]
+    return sd_title(action).replace("\n", " ").strip() or sounds_name(paths, more=True)
+
+
 def sd_missing(action):
     return [s for s in sd_sounds(action) if not Path(s.get("Settings", {}).get("path", "")).is_file()]
 
@@ -369,6 +409,12 @@ SD_TUNE = {SD_AUTO: None, "Everything at my voice level": "voice", "Everything a
 SD_TOL = 2.0  # dB: a sound already playing this close to its target is left as it is
 
 
+SD_PEAK = -1.0  # dB: a louder copy's peaks stay under this (true peak), so it never clips
+
+
+SD_UP = {"on": True}  # sounds too quiet even at full volume get a louder copy (My OBS levels)
+
+
 def sd_set_levels(levels):
     """Use the user's OBS levels ({kind: dB}); anything missing or out of range (-60..0) keeps its default."""
     for kind, default in SD_OBS_DEFAULT.items():
@@ -377,7 +423,8 @@ def sd_set_levels(levels):
         except (TypeError, ValueError):
             v = default
         SD_LEVELS[kind] = v if -60 <= v <= 0 else default
-    return dict(SD_LEVELS)
+    SD_UP["on"] = (levels or {}).get("louder") is not False
+    return {**SD_LEVELS, "louder": SD_UP["on"]}
 
 
 _SD_HEARD = {}
@@ -412,23 +459,29 @@ def sd_voiced(path, ch=0, sr=16000, fr=640):
     return float(np.std(12 * np.log2(np.array(f0) / np.median(f0)))) >= 1.5
 
 
-def sd_listen(path):
+def sd_listen(path, most=None):
     """Listen to a sound file once (cached per file version): {"level": its loudness in dB while it sounds, on its
-    loudest channel (the auto source) with silence and quiet tails left out, or None if silent; "secs"; "kind":
-    "voice" / "effect" / "music / ambience" (30 s or longer)}."""
+    loudest channel (the auto source) with silence and quiet tails left out, or None if silent; "peak": its highest
+    sample in dB, on any channel; "secs"; "kind": "voice" / "effect" / "music / ambience" (30 s or longer)}. most = only its first seconds, and
+    never for long (a file from elsewhere)."""
+    import threading
     p = Path(path)
-    key = (str(p), p.stat().st_mtime_ns)
+    key = (str(p), p.stat().st_mtime_ns, most)
     if key in _SD_HEARD:
         return _SD_HEARD[key]
     info = probe(p)
     n, sr = int(info["channels"]), int(info["sample_rate"])
     blk = max(sr // 50, 1)  # 20 ms
-    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(p), "-map", "0:a:0", "-f", "f32le", "-acodec",
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", *(["-t", str(most)] if most else []), "-i", str(p), "-map", "0:a:0", "-f", "f32le", "-acodec",
                              "pcm_f32le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
-    ms = []
+    ms, top = [], 0.0
+    stop = threading.Timer(60, proc.kill)
+    if most:
+        stop.start()
     try:
         while chunk := proc.stdout.read(blk * n * 4 * 250):
             a = np.frombuffer(chunk, "<f4").reshape(-1, n)
+            top = max(top, float(np.abs(a).max()))
             k = len(a) // blk
             if k:
                 ms.append((a[:k * blk].astype(np.float64).reshape(k, blk, n) ** 2).mean(1))
@@ -436,6 +489,8 @@ def sd_listen(path):
         proc.kill()
         proc.wait()
         raise
+    finally:
+        stop.cancel()
     if proc.wait():
         raise RuntimeError(f"ffmpeg could not decode {p.name}")
     ms = np.concatenate(ms) if ms else np.zeros((0, n))
@@ -443,19 +498,188 @@ def sd_listen(path):
     e = ms[:, ch]
     edb = 10 * np.log10(np.maximum(e, 1e-12))
     act = edb > -50
+    if act.sum() < 5 and len(edb):  # very quiet throughout: its loudest part counts (-85 dB and less is silence)
+        act = edb > max(float(edb.max()) - 20, -85)
     level = None
     if act.sum() >= 5:
         act &= edb > 10 * np.log10(e[act].mean()) - 20  # gate out tails 20 dB under the body of the sound
         level = float(10 * np.log10(e[act].mean()))
     secs = len(e) * blk / sr
     kind = "music / ambience" if secs >= 30 else "voice" if level is not None and sd_voiced(p, ch) else "effect"
-    _SD_HEARD[key] = {"level": level, "secs": secs, "kind": kind}
+    _SD_HEARD[key] = {"level": level, "peak": float(20 * np.log10(max(top, 1e-9))), "secs": secs, "kind": kind}
     return _SD_HEARD[key]
 
 
+def sd_from(path):
+    """What's noted about a louder copy: {"src": the file it was made from, "db": how much louder it is, "full": it can't be
+    louder without clipping}. {} for any other file, and once its original is gone (it's the original now)."""
+    p = Path(path)
+    if os.path.normcase(p.parent.parent) == os.path.normcase(SD_LOUD):
+        try:
+            d = json.loads((p.parent / "from.json").read_text(encoding="utf-8"))
+            if isinstance(d, dict) and Path(d["src"]).is_file():
+                return {"src": str(d["src"]), "db": float(d["db"]), "full": d.get("full") is True}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return {}
+
+
+def sd_comes_from(path):
+    """The file a louder copy was made from, there or not ("" = can't be told); any other file: itself."""
+    p = Path(path)
+    if os.path.normcase(p.parent.parent) != os.path.normcase(SD_LOUD):
+        return str(path)
+    try:
+        return str(json.loads((p.parent / "from.json").read_text(encoding="utf-8"))["src"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def sd_original(path):
+    """(the file a louder copy was made from, how many dB louder the copy is). Any other file: (itself, 0.0)."""
+    d = sd_from(path)
+    return d.get("src", str(path)), d.get("db", 0.0)
+
+
+def sd_true_peak(path):
+    """A file's true peak in dB (between its samples too, as it's played), as ffmpeg's EBU R128 meter finds it."""
+    import re
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0", "-af",
+                        "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], capture_output=True, text=True,
+                       errors="replace", creationflags=NO_WINDOW)
+    m = re.findall(r"True peak:\s+Peak:\s+(-?[\d.]+|-?inf) dBFS", r.stderr)
+    if r.returncode or not m:
+        raise ValueError(f"{Path(path).name}: its peak couldn't be measured")
+    return float(m[-1])
+
+
+def sd_louder(path, db):
+    """A copy of a sound that's db louder: (file, the dB it got). Nothing of its quality is lost: every sample is only
+    multiplied (24-bit wav, same rate and channels, an mp3 isn't encoded again), never past SD_PEAK (then it got less), and
+    always from the original, so tuning it again and again adds nothing up. The original isn't touched."""
+    import hashlib
+    import math
+    import secrets
+    src, _ = sd_original(path)
+    room = SD_PEAK - sd_true_peak(src)
+    full, db = room < db, math.floor(min(db, room) * 100) / 100
+    if db < 0.5:
+        return src, 0.0
+    t = Path(src).stat()
+    what = f"{os.path.normcase(os.path.abspath(src))}|{t.st_mtime_ns}|{t.st_size}|{db:.2f}"
+    folder = SD_LOUD / hashlib.sha1(what.encode()).hexdigest()[:12]  # the same copy isn't made twice, another never over it
+    dst, part = folder / f"{Path(src).stem}.wav", folder / f"{secrets.token_hex(6)}.part"
+    if not dst.is_file() or sd_original(dst)[1] != db:
+        # ponytail: copies no key plays any more stay there; clean them up if that folder ever gets big
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-map", "0:a:0", "-af", f"volume={db:.2f}dB:precision=double",
+                                "-c:a", "pcm_s24le", "-rf64", "auto", "-f", "wav", str(part)], capture_output=True, text=True,
+                               errors="replace", creationflags=NO_WINDOW)
+            if r.returncode:
+                raise ValueError(f"{Path(src).name}: {r.stderr.strip()[-200:]}")
+            (folder / "from.json").write_text(json.dumps({"src": os.path.abspath(src), "db": db, "full": full}), encoding="utf-8")
+            os.replace(part, dst)
+        finally:
+            part.unlink(missing_ok=True)
+    return str(dst), db
+
+
+def sd_samples(path, secs=30):
+    """The first secs of a file as samples (float, channels one after the other), as they're decoded."""
+    return np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-t", str(secs), "-i", str(path), "-map", "0:a:0", "-f", "f32le",
+                                         "-acodec", "pcm_f32le", "-"], capture_output=True, creationflags=NO_WINDOW).stdout, "<f4")
+
+
+def sd_verify(r):
+    """Make one planned change (a row of sd_level_rows) for real and measure what would be played, before it's applied: "file",
+    "after" (the dB it plays at), "peak" (its true peak) into the row. A louder copy is made again till what's measured is on
+    the goal. ValueError says why it can't be relied on: it isn't applied then."""
+    import math
+    se = r["s"].get("Settings") or {}
+    src, at = sd_original(se.get("path", ""))[0], 20 * math.log10(max(r["new"], 1) / 100)
+    src = se.get("path", "") if r.get("keep") else src
+    f, up, got = src, r["up"], 0.0
+    for _ in range(3 if up else 0):
+        f, got = sd_louder(src, up)
+        off = r["target"] - (sd_listen(f)["level"] or -99) - at
+        if abs(off) < 0.3 or got < up - 0.02:  # on the goal - or as loud as it goes
+            break
+        up = max(0.5, up + off)
+    h, was = sd_listen(f), sd_listen(src)
+    if up and r["new"] < 100 and h["level"] + at < r["target"] - 0.3:  # it got less than planned: the volume makes up for it
+        r["new"] = max(1, min(100, round(100 * 10 ** ((r["target"] - h["level"]) / 20))))
+        at = 20 * math.log10(r["new"] / 100)
+    after, peak = (h["level"] if h["level"] is not None else -99) + at, sd_true_peak(f) + at
+    if f != src:
+        a, b = probe(src), probe(f)
+        x, y = sd_samples(src), sd_samples(f)
+        if any(a.get(k) != b.get(k) for k in ("sample_rate", "channels")) or abs(h["secs"] - was["secs"]) > 0.1 or len(x) != len(
+                y) or np.abs(y - x * 10 ** (got / 20)).max(initial=0) > 1e-4:  # sample for sample, only multiplied
+            raise ValueError("the louder copy isn't the same sound")
+        if not (abs(after - r["target"]) <= 1 or got < up - 0.02 and after < r["target"]):  # (else: as loud as it goes)
+            raise ValueError(f"the louder copy would play at {after:.1f} dB")
+        if peak > SD_PEAK + 0.15:
+            raise ValueError(f"the louder copy would clip (its peak is {peak:.1f} dB)")
+    if abs(after - r["target"]) > abs(r["now"] - r["target"]) + 0.2:
+        raise ValueError(f"it would play at {after:.1f} dB, further from the goal than it is")
+    r.update(file=f, after=after, peak=peak, up=sd_original(f)[1] if f != src else 0.0)
+
+
+def sd_render(path, volume, dst, most=60):
+    """A sound as a key plays it at this volume (a linear gain, as Stream Deck's is), as a plain wav to listen to: its first
+    `most` seconds. Returns dst."""
+    import math
+    db = 20 * math.log10(max(1, min(100, int(volume))) / 100)
+    two = ["-ac", "2"] if int(probe(path)["channels"]) > 2 else []  # (mono stays mono: made stereo it would be 3 dB quieter)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0", "-t", str(most), "-af", f"volume={db:.3f}dB",
+                        *two, "-ar", "48000", "-c:a", "pcm_s16le", "-f", "wav", str(dst)], capture_output=True, text=True,
+                       errors="replace", creationflags=NO_WINDOW)
+    if r.returncode:
+        raise ValueError(f"{Path(path).name} can't be played: {r.stderr.strip()[-150:]}")
+    return str(dst)
+
+
+def sd_match_rows(sounds, heard):
+    """Matching loudness (sd_match_loudness) as a list to check first, like sd_level_rows: the goal is the quietest one."""
+    import copy
+    levels = {p: h["level"] for p, h in heard.items() if h and h["level"] is not None}
+    trial = copy.deepcopy(sounds)
+    sd_match_loudness(trial, levels)
+    rows = sd_level_rows(sounds, heard)
+    goal = min((r["now"] for r in rows if r["now"] is not None), default=None)
+    for r, t in zip(rows, trial):
+        if r["now"] is None:
+            continue
+        vol, new = int(r["s"]["Settings"].get("volume", 100)), int(t["Settings"].get("volume", 100))
+        r.update(target=goal, up=0.0, new=new if new != vol else None, level=levels[r["s"]["Settings"]["path"]], keep=True,
+                 verdict=f"volume {vol} -> {new}" if new != vol else "in range")
+    return rows
+
+
+def sd_tune(rows, said=lambda text: None):
+    """Do what sd_level_rows found: each sound's volume, and a louder copy of it where full volume isn't enough (back to the
+    original where it is). (how many were changed, [what couldn't be made louder]: those get their volume only)."""
+    todo, bad = [r for r in rows if r["new"] is not None], []
+    for i, r in enumerate(todo, 1):
+        se = r["s"].setdefault("Settings", {})
+        f = se.get("path", "") if r.get("keep") else r.get("file") or sd_original(se.get("path", ""))[0]
+        if r["up"] and not r.get("file"):
+            said(f"Making it louder {i}/{len(todo)}: {Path(f).name}...")
+            try:
+                f = sd_louder(f, r["up"])[0]
+            except (OSError, ValueError) as e:
+                bad.append(str(e) if Path(f).name in str(e) else f"{Path(f).name}: {e}")
+        if os.path.normcase(f) != os.path.normcase(se.get("path", "")):
+            se["path"] = f
+        se["volume"] = r["new"]
+    return len(todo), bad
+
+
 def sd_level_rows(sounds, heard, preset=SD_AUTO, tol=SD_TOL):
-    """What tuning would do, per sound: {s, kind, level (file dB), now (dB at its volume), target, new (volume or
-    None = leave), verdict}. preset: a SD_TUNE choice (SD_AUTO = target by detected kind). heard: {path: sd_listen}."""
+    """What tuning would do, per sound: {s, kind, level (the original file's dB), now (dB at its volume), target, new (volume
+    or None = leave), up (dB a louder copy of it needs, 0 = none: the volume alone does it), verdict}. preset: a SD_TUNE
+    choice (SD_AUTO = target by detected kind). heard: {path: sd_listen}. sd_tune does it."""
     import math
     rows = []
     for s in sounds:
@@ -463,22 +687,34 @@ def sd_level_rows(sounds, heard, preset=SD_AUTO, tol=SD_TOL):
         h = heard.get(se.get("path", ""))
         vol = int(se.get("volume", 100))
         r = {"s": s, "kind": h["kind"] if h else "", "level": h and h["level"], "now": None, "target": None,
-             "new": None, "verdict": "file missing" if not h else "silent"}
+             "new": None, "up": 0.0, "verdict": "file missing" if not h else "silent"}
         rows.append(r)
         if not h or h["level"] is None:
             continue
+        if vol < 1:
+            r["verdict"] = "muted (volume 0): left as it is"
+            continue
         t = SD_LEVELS[SD_TUNE.get(preset) or h["kind"]]
         now = h["level"] + 20 * math.log10(max(vol, 1) / 100)
-        new = max(1, min(100, round(100 * 10 ** ((t - h["level"]) / 20))))
-        r.update(now=now, target=t)
+        made = sd_from(se.get("path", ""))
+        has = made.get("db", 0.0)  # a louder copy: its original is that much quieter
+        level = h["level"] - has
+        room = SD_PEAK - (h.get("peak", 0.0) - has)  # how much louder it can be made without clipping
+        up = max(0.0, min(t - level, room)) if SD_UP["on"] else 0.0
+        up = 0.0 if up < 0.5 else min(up, has) if made.get("full") else up
+        new = max(1, min(100, round(100 * 10 ** ((t - level - up) / 20))))
+        r.update(now=now, target=t, level=level)
+        short = f"{t - level - up:.0f} dB under" if level + up < t - tol else ""
         if abs(now - t) <= tol:
             r["verdict"] = "in range"
-        elif new == vol:
-            r["verdict"] = f"too quiet even at full volume ({t - now:.0f} dB under)"
+        elif new == vol and abs(up - has) < 0.5:
+            r["verdict"] = (f"as loud as it goes without clipping ({short})" if has else
+                            f"too quiet even at full volume ({short})")
         else:
-            r["new"] = new
-            r["verdict"] = (f"too {'loud' if now > t else 'quiet'}: volume {vol} -> {new}"
-                            + (f" (still {t - h['level']:.0f} dB under)" if h["level"] < t - tol else ""))
+            r.update(new=new, up=up)
+            do = ([f"louder copy (+{up:.1f} dB)"] if up else ["the original again"] if has else []) + (
+                [f"volume {vol} -> {new}"] if new != vol else [])
+            r["verdict"] = f"too {'loud' if now > t else 'quiet'}: {', '.join(do)}" + (f" (still {short})" if short else "")
     return rows
 
 
@@ -508,7 +744,7 @@ def sd_label(action, source="Keep", prefix="", suffix="", find="", repl="", styl
     for st in action.setdefault("States", [{}]) or [{}]:
         t = st.get("Title") or ""
         if source == "File name" and path:
-            t = clean_name(path.stem if len(snds) == 1 else path.parent.name)
+            t = sounds_name([s["Settings"].get("path", "") for s in snds]) or clean_name(path.parent.name)
         elif source == "Folder name" and path:
             t = clean_name(path.parent.name)
         elif source == "Number":
@@ -546,24 +782,92 @@ def sd_combine(kp, keys, kind, title):
     kp[keys[0]] = sd_wrap(kind, title or kind, plays)
 
 
-def sd_random_list(action):
-    """The actions a Random Action key picks from. Stream Deck keeps them in its first group (a second one, if any, is
-    empty); None for any other layout, which is better left alone."""
+# a sound's playback settings, and what each is where nothing says otherwise
+SD_SAME = {"actionType": 0, "fadeType": 0, "fadeLen": 1, "volume": 100, "outputType": ""}
+
+
+def sd_groups(kp, key, inside=None):
+    """The sounds a new one on this key would join, the nearest first: those in the folder it opens (inside = that page's
+    keys), or else the button's own, then its page's."""
+    of = lambda keys: [s for a in keys.values() for s in sd_sounds(a)]
+    return [of(inside)] if inside is not None else [sd_sounds(kp.get(key)), of(kp)]
+
+
+def sd_set_to(sounds, k, skip):
+    """[(what playback setting k is, the file)] of these sounds, without the files in skip."""
+    got = [(se.get(k, SD_SAME[k]), se.get("path")) for s in sounds for se in [s.get("Settings") or {}]]
+    return [(v, p) for v, p in got if type(v) is type(SD_SAME[k]) and p not in skip]
+
+
+def sd_like(plays, groups, heard=None):
+    """New sounds (Play Audio actions, changed here) get the playback settings of those they join (sd_groups): each setting
+    all of a group share; where they differ, the one most of the similar clips in it have (the same kind - voice, effect,
+    music; heard = {file: sd_listen} - the closest in loudness first). None similar: the next group; none left: as it was."""
+    import collections
+    heard = heard or {}
+    loud = lambda p: -99 if heard[p]["level"] is None else heard[p]["level"]
+    for play in plays:
+        se = play["Settings"]
+        me = se["path"]
+        for k in SD_SAME:
+            for g in groups:
+                got = sd_set_to(g, k, (me,))
+                if len({v for v, _ in got}) > 1:
+                    got = sorted((x for x in got if me in heard and x[1] in heard and heard[x[1]]["kind"] == heard[me]["kind"]),
+                                 key=lambda x: abs(loud(x[1]) - loud(me)))
+                if got:
+                    se[k] = collections.Counter(v for v, _ in got).most_common(1)[0][0]
+                    break
+
+
+def sd_unlike(plays, groups, most=60):
+    """The files sd_like has to know the kind of, the new ones first: none while what decides a setting is the same on all.
+    ponytail: of a bigger folder / page only the first `most` sounds (in key order) are heard, so those decide for it"""
+    new, need = [p["Settings"]["path"] for p in plays], {}
+    for k in SD_SAME:
+        for g in groups:
+            got = sd_set_to(g, k, new)
+            if len({v for v, _ in got}) > 1:
+                need.update(dict.fromkeys(p for _, p in got if p))
+            elif got:
+                break
+    return new + list(need)[:most] if need else []
+
+
+def sd_hear(paths):
+    """{file: sd_listen} for these; one that can't be read is left out. Slow: never on the window's thread."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(p):
+        try:
+            return p, sd_listen(p, 60)
+        except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError):
+            return p, None
+    with ThreadPoolExecutor(4) as pool:
+        return {p: h for p, h in pool.map(one, paths) if h}
+
+
+def sd_random_list(action, kind="Random Action"):
+    """The actions a Random Action key picks from (or a Multi Action runs). Stream Deck keeps them in its first group (a
+    second one, if any, is empty); None for any other layout, which is better left alone."""
     groups = action.get("Actions") or []
-    if (action.get("UUID") != SD_KINDS["Random Action"] or not isinstance(groups, list) or any(
+    if (action.get("UUID") != SD_KINDS[kind] or not isinstance(groups, list) or any(
             not isinstance(g, dict) or "UUID" in g or not isinstance(g.get("Actions") or [], list) for g in groups)
             or any(g.get("Actions") for g in groups[1:])):
         return None
     return (groups[0].get("Actions") or []) if groups else []
 
 
-def sd_bind(kp, key, acts, cols, rows, inside=None, new="folder", title="Backgrounds", swap=False):
+def sd_bind(kp, key, acts, cols, rows, inside=None, new="folder", title="Backgrounds", swap=False, heard=None, like=True):
     """Put actions (background keys, sounds) on one key of a page's key map: into the folder it opens (inside = that
-    page's keys), added to the randomizer it is, onto a sound key (added: it becomes a randomizer; swap: one sound takes
-    its sound's place, its name and settings stay), or - when it's empty - as a "key" each, a new "folder" (as many as
-    they need), on the free keys after it, or a new "random"-izer named title. Ones already in there aren't added again.
+    page's keys), added to the randomizer it is (sounds: or the Multi Action), onto a sound key (added: it becomes a
+    randomizer; swap: one sound takes its sound's place, its name and settings stay), or - when it's empty - as a "key"
+    each, a new "folder" (as many as they need), on the free keys after it, or a new "random"-izer named title. Sounds get
+    the settings of those they join (sd_like; heard = what's known of them) unless like is off. Ones already in there
+    aren't added again.
     Returns (how many were added, [(page id, page json)] of the new folders); ValueError when it can't: nothing changed."""
     a = kp.get(key)
+    sd_like([x for x in acts if like and x.get("UUID") == SD_PLAY], sd_groups(kp, key, inside), heard)
     spots = [key] + sd_beside({**kp, key: 1}, key, cols, rows)
     if not a and new == "random":
         kp[key] = sd_wrap("Random Action", title, list(acts))
@@ -605,16 +909,70 @@ def sd_bind(kp, key, acts, cols, rows, inside=None, new="folder", title="Backgro
         elif put:
             kp[key] = sd_add_sounds(a, put)
         return len(put), []
-    if a.get("UUID") != SD_KINDS["Random Action"]:
+    kind = next((k for k in ("Random Action", "Multi Action") if a.get("UUID") == SD_KINDS[k]), None)
+    if kind is None or kind == "Multi Action" and any(x.get("UUID") != SD_PLAY for x in acts):
         raise ValueError("That key does something else - pick a folder, a randomizer or an empty key")
-    have = sd_random_list(a)
+    have = sd_random_list(a, kind)
     if have is None:
-        raise ValueError("That randomizer is laid out in a way Channel Mirror doesn't know, so it's left as it is")
+        raise ValueError("That key is laid out in a way Channel Mirror doesn't know, so it's left as it is")
     put = fresh(have)
     if put:
         a["Actions"] = a.get("Actions") or [{}]
         a["Actions"][0]["Actions"] = have + put
     return len(put), []
+
+
+def sd_put(kp, lay, play, cols, rows, inside):
+    """The soundboard's keys (sd_layout) onto a page that's in use: new ones on its empty keys; on a key that's there its
+    sounds are added to it, as they're set. play(sound) -> its action; inside(action) -> the keys of the folder it opens.
+    (how many were put, [(page id, page json)] of new folders). ValueError names the key (kp is half done then: undo it)."""
+    n, made = 0, []
+    for (c, r), (kind, title, group) in lay.items():
+        pos, acts = f"{c},{r}", [play(s) for s in group]
+        try:
+            if kp.get(pos):
+                got, new = sd_bind(kp, pos, acts, cols, rows, inside(kp[pos]), like=False)
+            else:
+                kp[pos], new = sd_new_key(kind, title, acts, cols, rows)
+                got = len(acts)
+        except ValueError as e:
+            raise ValueError(f"Key {c + 1},{r + 1}: {e}") from None
+        n, made = n + got, made + new
+    return n, made
+
+
+def sd_stored(a):
+    """How a key stores its sounds (one of SD_STORE), or None when it's something else."""
+    u = (a or {}).get("UUID")
+    return "Folder" if u == SD_FOLDER else "Single sound" if u == SD_PLAY else next(
+        (k for k, v in SD_KINDS.items() if v and v == u), None)
+
+
+def sd_convert(kp, key, kind, cols, rows, inside=None):
+    """A key's sounds stored another way (one of SD_STORE), in place: their settings and order, its name and look stay.
+    inside = the keys of the folder it opens. [(page id, page json)] of a new folder; ValueError = nothing was changed."""
+    import copy
+    a = kp.get(key) or {}
+    was = sd_stored(a)
+    if was is None:
+        raise ValueError("That isn't a sound key, so how it stores sounds can't be changed")
+    if was == kind:
+        return []
+    if was == "Folder":
+        if inside is None:
+            raise ValueError("That folder's page isn't on this PC")
+        acts = [inside[k] for k in sorted(inside, key=sd_order) if inside[k] and inside[k].get("UUID") != SD_PARENT]
+    else:
+        acts = [a] if was == "Single sound" else sd_random_list(a, was)
+    if acts is None or any(x.get("UUID") != SD_PLAY for x in acts):
+        raise ValueError("It holds other things than sounds, so it's left as it is")
+    acts = sd_renew(copy.deepcopy(acts))
+    for x in acts:
+        if not sd_title(x):
+            x["States"] = [{**(x.get("States") or [{}])[0], "Title": sound_name((x.get("Settings") or {}).get("path", ""))}]
+    new, made = sd_new_key(kind, sd_title(a), acts, cols, rows)
+    kp[key] = dict(new, States=copy.deepcopy(a.get("States") or [{}]))
+    return made
 
 
 def sd_split(kp, key, cols, rows):
@@ -626,7 +984,7 @@ def sd_split(kp, key, cols, rows):
     for k, s in zip([key] + free, plays):
         s.setdefault("States", [{}])
         if not sd_title(s):
-            s["States"][0]["Title"] = clean_name(Path(s.get("Settings", {}).get("path", "")).stem)
+            s["States"][0]["Title"] = sound_name(s.get("Settings", {}).get("path", ""))
         kp[k] = s
     return len(plays)
 
@@ -640,7 +998,7 @@ def sd_plays_like(files, like=None):
     """A Play Audio action per file, named after it, with the playback settings of `like` (a Play Audio action)."""
     se = (like or {}).get("Settings", {})
     pick = lambda t, i: t[i] if isinstance(i, int) and 0 <= i < len(t) else t[0]
-    return [sd_play(f, clean_name(Path(f).stem), pick(SD_MODES, se.get("actionType")), pick(SD_FADES, se.get("fadeType")),
+    return [sd_play(f, sound_name(f), pick(SD_MODES, se.get("actionType")), pick(SD_FADES, se.get("fadeType")),
                     se.get("fadeLen", 1), se.get("volume", 100), se.get("outputType", "")) for f in files]
 
 
@@ -947,13 +1305,34 @@ def sd_start():
         subprocess.Popen([str(SD_EXE)], creationflags=detached, close_fds=True)
 
 
-def sd_push(writes, folders, sd_dir=None, backups=None):
+def sd_merge(was, mine, now):
+    """A page Stream Deck changed (was -> now) while it was being changed here (was -> mine): as it is now, with the keys
+    changed here put in. Neither side's keys are lost; a key changed on both sides is as it is here."""
+    import copy
+    if not now or now == was:
+        return mine
+    out = copy.deepcopy(now)
+    kp, a, b = sd_keypad(out), sd_keypad(copy.deepcopy(was)), sd_keypad(copy.deepcopy(mine))
+    for k in {*a, *b}:
+        if a.get(k) != b.get(k):
+            kp.pop(k, None)
+            if b.get(k):
+                kp[k] = b[k]
+    return out
+
+
+def sd_push(writes, folders, sd_dir=None, backups=None, was=None):
     """Get edited pages into Stream Deck: close it if it runs (it rewrites its profiles on exit), back up, write,
     read every file back to check it, reopen. Slow (Stream Deck takes seconds to close) - run it off the UI thread.
-    Returns the backup zip; raises RuntimeError / OSError when something didn't work."""
+    was = {page file: as it was read}: what Stream Deck changed there since is kept (sd_merge; writes and was are set to
+    what's written and what was there). Returns the backup zip; raises RuntimeError / OSError when something didn't work."""
     if sd_running() and not sd_stop():
         raise RuntimeError("Couldn't close Stream Deck. Close it yourself and try again.")
     try:
+        for p, old in (was or {}).items():  # read only now: it writes its own changes when it closes
+            if p in writes and Path(p).is_file():
+                now = json.loads(Path(p).read_text(encoding="utf-8"))
+                writes[p], was[p] = sd_merge(old, writes[p], now), now
         backup = sd_save(writes, folders, sd_dir, backups)
         bad = [p for p, d in writes.items() if (Path(p).read_bytes() if isinstance(d, bytes) else
                                                 json.loads(Path(p).read_text(encoding="utf-8"))) != d]

@@ -26,6 +26,8 @@ from .mirror import (
     probe,
     route,
     sound_folders,
+    sound_name,
+    sounds_name,
     split_points,
     to_wav,
 )
@@ -33,6 +35,7 @@ from .deck import (
     SD_BACKUPS,
     SD_DEFAULT_OUT,
     SD_DIR,
+    SD_FADES,
     SD_FOLDER,
     SD_GOALS,
     SD_KINDS,
@@ -41,10 +44,16 @@ from .deck import (
     SD_OBS_DEFAULT,
     SD_PARENT,
     SD_PLAY,
+    SD_STOP,
     _win_outputs,
     sd_add_sounds,
     sd_beside,
     sd_bind,
+    sd_convert,
+    sd_groups,
+    sd_hear,
+    sd_like,
+    sd_unlike,
     sd_random_list,
     sd_clone_folders,
     sd_folder_map,
@@ -63,11 +72,19 @@ from .deck import (
     sd_layout,
     sd_level_rows,
     sd_listen,
+    sd_louder,
     sd_match_loudness,
+    sd_match_rows,
     sd_missing,
     sd_move,
+    sd_merge,
     sd_multis,
+    sd_push,
+    sd_name,
+    sd_new_key,
+    sd_put,
     sd_order,
+    sd_original,
     sd_out,
     sd_out_name,
     sd_output_choices,
@@ -81,6 +98,7 @@ from .deck import (
     sd_profiles,
     sd_reachable,
     sd_relink,
+    sd_render,
     sd_save,
     sd_set_levels,
     sd_set_sound,
@@ -88,7 +106,10 @@ from .deck import (
     sd_split,
     sd_stop_key,
     sd_title,
+    sd_true_peak,
+    sd_tune,
     sd_uid,
+    sd_verify,
     sd_win_outputs,
     sd_wrap,
 )
@@ -140,11 +161,13 @@ from .peers import (
     peer_carried,
     peer_check_files,
     peer_days_left,
+    peer_deck,
     peer_find,
     peer_headers,
     peer_hello,
     peer_icon_ok,
     peer_key,
+    peer_mark,
     peer_pack,
     peer_pair,
     peer_proposal,
@@ -724,10 +747,183 @@ def selftest():
         assert {r["target"] for r in rows[:3]} == {-30.0} and rows[0]["new"] == 32
         # my own OBS levels replace the defaults; bad values fall back
         assert sd_set_levels({"voice": -12, "effect": "x", "music / ambience": 5}) == {
-            "voice": -12.0, "effect": -20.0, "music / ambience": -30.0}
+            "voice": -12.0, "effect": -20.0, "music / ambience": -30.0, "louder": True}
         assert sd_level_rows(snd, heard)[1]["target"] == -12.0
         sd_set_levels(None)
         assert SD_LEVELS == SD_OBS_DEFAULT
+
+        def louder():
+            """Too quiet even at full volume: a louder copy meets the goal (or comes as near as it can without clipping), and
+            nothing of the quality is lost: only multiplied, 24 bits, same rate and channels, always from the original."""
+            keep, q = shared("SD_LOUD"), Path(d) / "quiet"
+            q.mkdir()
+            set_shared("SD_LOUD", Path(d) / "louder")
+
+            def make(name, src, *more):
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *more, str(q / name)], check=True,
+                               creationflags=NO_WINDOW)
+                return str(q / name)
+
+            def pcm(f):
+                info = probe(f)
+                x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-map", "0:a:0", "-f", "f64le", "-acodec",
+                                                  "pcm_f64le", "-"], capture_output=True, creationflags=NO_WINDOW).stdout, "<f8")
+                return x.reshape(-1, int(info["channels"])), info
+            sine = "aevalsrc='{0}*sin(2*PI*440*t)|{1}*sin(2*PI*660*t)':s=44100:d=1.5"
+            soft = make("soft voice.wav", sine.format(0.01, 0.004))
+            peaky = make("peaky.wav", "aevalsrc='0.02*sin(2*PI*440*t)+0.6*between(t,0.7,0.702)*sin(2*PI*900*t)':s=48000:d=1.5")
+            mp3 = make("soft.mp3", sine.format(0.02, 0.02), "-b:a", "192k")
+            tiny, none = make("tiny.wav", "sine=440:d=0.12", "-af", "volume=-20dB"), make("none.wav", "anullsrc=d=1")
+            loud = make("loud.wav", sine.format(0.9, 0.9))
+            was = {f: Path(f).read_bytes() for f in (soft, peaky, mp3, tiny, none, loud)}
+            tune = lambda *fs, vol=100, kind="Everything at my effects level": sd_level_rows(
+                [sd_play(f, "", volume=vol) for f in fs], {f: sd_listen(f) for f in fs}, kind)
+            # up: as loud as the goal, and the same sound (each sample only multiplied)
+            r, = tune(soft, vol=60)
+            assert r["new"] == 100 and abs(r["up"] - (-20 - r["level"])) < 1e-6 and "louder copy" in r["verdict"], r
+            n, bad = sd_tune([r])
+            f, se = r["s"]["Settings"]["path"], r["s"]["Settings"]
+            assert (n, bad) == (1, []) and se["volume"] == 100 and Path(f).is_relative_to(Path(d) / "louder") and Path(f).name == "soft voice.wav"
+            (a, ia), (b, ib) = pcm(soft), pcm(f)
+            gain = 10 ** (sd_original(f)[1] / 20)
+            assert a.shape == b.shape and ia["sample_rate"] == ib["sample_rate"] and ib["codec_name"] == "pcm_s24le", (ia, ib)
+            assert np.abs(b - a * gain).max() < 1.5 / 2 ** 23, np.abs(b - a * gain).max()
+            assert abs(sd_listen(f)["level"] + 20) < 0.1 and sd_original(f)[0] == soft and abs(sd_original(f)[1] - r["up"]) < 0.02
+            # tuned again it's right where it should be; for another goal it's made from the original again, never from the copy
+            r2, = tune(f)
+            assert r2["verdict"] == "in range" and r2["new"] is None and abs(r2["now"] + 20) < 0.1, r2
+            sd_set_levels({"effect": -12})
+            r3, = tune(f)
+            assert abs(r3["up"] - (r["up"] + 8)) < 0.1, (r3["up"], r["up"])
+            sd_tune([r3])
+            g = r3["s"]["Settings"]["path"]
+            (c, _), (src, up) = pcm(g), sd_original(g)
+            assert src == soft and g != f and Path(f).is_file() and np.abs(c - a * 10 ** (up / 20)).max() < 1.5 / 2 ** 23
+            (e, _), (src, up) = pcm(sd_louder(f, 5.0)[0]), sd_original(sd_louder(f, 5.0)[0])  # asked of a copy: from the original
+            assert src == soft and up == 5.0 and np.abs(e - a * 10 ** (5 / 20)).max() < 1.5 / 2 ** 23
+            # down: the volume does it, on the original itself
+            sd_set_levels({"effect": -50})
+            r4, = tune(g)
+            sd_tune([r4])
+            assert r4["s"]["Settings"]["path"] == soft and abs(r4["level"] + 20 * np.log10(r4["s"]["Settings"]["volume"] / 100) + 50) < 1, r4
+            sd_set_levels(None)
+            # never past the peak limit: as loud as it goes, and that's said
+            r, = tune(peaky)
+            assert 0.5 < r["up"] < -20 - r["level"] - 2 and "under" in r["verdict"] and "louder copy" in r["verdict"], r
+            sd_tune([r])
+            f = r["s"]["Settings"]["path"]
+            assert -1.6 < sd_true_peak(f) <= -0.95 and np.abs(pcm(f)[0]).max() < 1, sd_true_peak(f)
+            assert "without clipping" in tune(f)[0]["verdict"] and tune(f)[0]["new"] is None, tune(f)
+            r, = tune(loud)  # loud enough already: only its volume
+            sd_tune([r])
+            assert r["up"] == 0 and r["s"]["Settings"]["path"] == loud and r["s"]["Settings"]["volume"] < 20
+            # an mp3 isn't encoded again; a very short one; silence; one that can't be made: said, its volume is still set
+            for x in (mp3, tiny):
+                r, = tune(x)
+                assert sd_tune([r]) == (1, [])
+                f = r["s"]["Settings"]["path"]
+                assert probe(f)["codec_name"] == "pcm_s24le" and abs(sd_listen(f)["level"] - r["target"]) < 0.2, (x, sd_listen(f), r)
+            assert tune(none)[0]["new"] is None and tune(none)[0]["verdict"] == "silent"
+            r, = tune(soft, vol=50)
+            blocked = Path(d) / "a file, not a folder"
+            blocked.write_text("x")
+            set_shared("SD_LOUD", blocked)
+            n, bad = sd_tune([r])
+            assert n == 1 and "soft voice.wav" in bad[0] and r["s"]["Settings"]["path"] == soft and r["s"]["Settings"]["volume"] == 100, bad
+            set_shared("SD_LOUD", Path(d) / "louder")
+            # verified before it's applied: really made, and what would be played measured
+            r, = tune(soft, vol=60)
+            assert sd_verify(r) is None and abs(r["after"] + 20) < 0.3 and r["peak"] <= -0.9 and Path(r["file"]).is_file(), r
+            assert r["s"]["Settings"]["path"] == soft and r["s"]["Settings"]["volume"] == 60  # (nothing applied yet)
+            sd_tune([r])
+            assert r["s"]["Settings"]["path"] == r["file"] and r["s"]["Settings"]["volume"] == 100
+            r, = tune(loud)
+            sd_verify(r)
+            assert r["file"] == loud and abs(r["after"] + 20) < 1 and r["after"] < r["now"], r
+            # quiet parts that only count once it's louder: made again till what's measured is on the goal
+            half = make("half.wav", "aevalsrc='(0.0126*lt(t,1)+0.0025*gte(t,1))*sin(2*PI*440*t)':s=44100:d=2")
+            r, = tune(half)
+            first = sd_listen(sd_louder(half, r["up"])[0])["level"]
+            sd_verify(r)
+            assert abs(first + 20) > 1 and abs(r["after"] + 20) < 0.3, (first, r)
+            # very quiet throughout: still measured and brought up; a muted key (volume 0) stays muted
+            faint = make("faint.wav", "aevalsrc='0.0015*sin(2*PI*440*t)':s=44100:d=1.5")
+            r, = tune(faint)
+            sd_verify(r)
+            assert abs(r["after"] + 20) < 0.3 and r["up"] > 35, r
+            assert tune(loud, vol=0)[0]["new"] is None and "muted" in tune(loud, vol=0)[0]["verdict"]
+            # what it really got is what's said; a copy that got less than planned: the volume makes up for it, where it can
+            r, = tune(peaky)
+            plan = r["up"]
+            sd_verify(r)
+            assert r["up"] == sd_original(r["file"])[1] < plan, (r["up"], plan)
+            r, = tune(peaky)
+            r.update(new=70, target=r["level"] + 1.0)
+            sd_verify(r)
+            assert r["new"] > 70 and abs(r["after"] - r["target"]) < 0.5, r
+            # one that isn't the same sound, clips, or ends up further away than it was: never applied, and it says why
+            wrong = {"another rate": ("sine=440:d=1.5:sample_rate=22050", ("-ac", "2")), "shorter": (sine.format(0.1, 0.1).replace("d=1.5", "d=1"), ()),
+                     "clipping": (sine.format(1.5, 1.5), ()), "wrong level": (sine.format(0.0001, 0.0001), ()),
+                     "another sound at the right level": (sine.format(0.1, 0.1).replace("440", "500"), ()),
+                     "distorted": (sine.format(0.1, 0.04).replace("0.1*sin(2*PI*440*t)", "0.1*(sin(2*PI*440*t)+0.02*sin(2*PI*880*t))"), ()),
+                     "closer, but too loud": (sine.format(0.5, 0.2), ())}
+            real = shared("sd_louder")
+            try:
+                for why, (src, more) in wrong.items():
+                    bad_file = make(f"{why}.wav", src, *more)
+                    set_shared("sd_louder", lambda path, db, f=bad_file: (f, db))
+                    r, = tune(soft, vol=60)
+                    try:
+                        sd_verify(r)
+                        raise AssertionError(f"took a copy that's {why}: {r}")
+                    except ValueError:
+                        assert r.get("file") is None and r["s"]["Settings"]["path"] == soft
+            finally:
+                set_shared("sd_louder", real)
+            meter = shared("sd_true_peak")
+            r, = tune(soft, vol=60)
+            sd_louder(soft, r["up"])
+            set_shared("sd_true_peak", lambda f: -40.0 if f == soft else -0.5)  # the right sound, but its peak is over the limit
+            try:
+                sd_verify(r)
+                raise AssertionError("took a copy that clips")
+            except ValueError as e:
+                assert "clip" in str(e), e
+            finally:
+                set_shared("sd_true_peak", meter)
+            # what's played to test it: exactly as Stream Deck would (its volume is a linear gain), any format as a plain wav
+            x = sd_render(soft, 50, Path(d) / "try.wav")
+            assert probe(x)["codec_name"] == "pcm_s16le" and abs(sd_listen(x)["level"] - (sd_listen(soft)["level"] - 6.02)) < 0.1
+            assert abs(sd_listen(sd_render(mp3, 100, Path(d) / "try2.wav"))["level"] - sd_listen(mp3)["level"]) < 0.1
+            assert abs(sd_listen(sd_render(half, 100, Path(d) / "try4.wav"))["level"] - sd_listen(half)["level"]) < 0.1  # (mono)
+            assert sd_listen(sd_render(str(Path(d) / "bed.wav"), 100, Path(d) / "try3.wav", most=2))["secs"] < 2.1
+            # matching loudness, as a list to check first: down to the quietest; what's there already stays
+            ss = [sd_play(loud, "", volume=100), sd_play(soft, "", volume=100), sd_play("C:/gone.wav", "")]
+            rows = sd_match_rows(ss, {loud: sd_listen(loud), soft: sd_listen(soft)})
+            again = copy.deepcopy(ss)
+            sd_match_loudness(again, {loud: sd_listen(loud)["level"], soft: sd_listen(soft)["level"]})
+            assert [r["new"] for r in rows] == [again[0]["Settings"]["volume"], None, None] and rows[2]["verdict"] == "file missing", rows
+            assert all(abs(r["target"] - sd_listen(soft)["level"]) < 1e-6 for r in rows[:2]) and ss[0]["Settings"]["volume"] == 100
+            # a copy whose original is gone is the original now; the same copy isn't made twice; a note that isn't one
+            r, = tune(soft)
+            sd_tune([r])
+            f = Path(r["s"]["Settings"]["path"])
+            t = f.stat().st_mtime_ns
+            assert Path(sd_louder(soft, r["up"])[0]) == f and f.stat().st_mtime_ns == t
+            Path(soft).rename(q / "moved.wav")
+            assert sd_original(str(f)) == (str(f), 0.0) and tune(str(f))[0]["verdict"] == "in range"
+            (q / "moved.wav").rename(soft)
+            (f.parent / "from.json").write_text("[1]")
+            assert sd_original(str(f)) == (str(f), 0.0) and sd_original("C:/x/y.wav") == ("C:/x/y.wav", 0.0)
+            # not wanted (My OBS levels): only the volume, as it was before
+            assert sd_set_levels({"louder": False})["louder"] is False
+            r, = tune(mp3)
+            assert r["up"] == 0 and r["verdict"].startswith("too quiet even at full volume") and r["new"] is None
+            assert sd_set_levels(None)["louder"] is True
+            assert all(Path(f).read_bytes() == x for f, x in was.items())  # the originals are never touched
+            assert not list((Path(d) / "louder").rglob("*.part"))
+            set_shared("SD_LOUD", keep)
+        louder()
         sd_label(kp["1,0"], "File name", "> ", "!", "a", "A", {"FontSize": 14})
         assert kp["1,0"]["States"][0] == {"Title": "> PAd!", "FontSize": 14}
         sd_move(kp, "1,0", "0,1")  # swap
@@ -1006,6 +1202,224 @@ def selftest():
                     assert why in str(e) and kp == was, (why, e)
         binding()
 
+        def stored():
+            """Sounds stored as a Single sound / Multi / Random Action / Folder: new, changed into another, on a page in use."""
+            p = lambda n, **k: sd_play(f"C:/{n}.wav", n.title(), **k)
+            kinds = {"Single sound": SD_PLAY, "Multi Action": SD_KINDS["Multi Action"], "Random Action": SD_KINDS["Random Action"],
+                     "Folder": SD_FOLDER}
+            files = lambda acts: [Path(s["Settings"]["path"]).stem for s in acts]
+            inside = lambda made: [a for a in sd_keypad(made[0][1]).values() if a["UUID"] != SD_PARENT]
+            for kind, uid in kinds.items():
+                a, made = sd_new_key(kind, "Name", [p("a")] if kind == "Single sound" else [p("a"), p("b")], 3, 2)
+                assert a["UUID"] == uid and sd_title(a) == "Name", (kind, a)
+                assert files(inside(made) if made else sd_sounds(a)) == (["a"] if kind == "Single sound" else ["a", "b"])
+                assert bool(made) == (kind == "Folder")
+            for kind, acts, why in (("Folder", [p(str(i)) for i in range(6)], "5"), ("Single sound", [p("a"), p("b")], "2 sounds"),
+                                    ("Folder", [], "no sound"), ("Multi Action", [], "no sound")):
+                try:
+                    sd_new_key(kind, "N", acts, 3, 2)
+                    raise AssertionError(f"made {kind}")
+                except ValueError as e:
+                    assert why in str(e), (why, e)
+            # changed into another: the sounds, their settings and order, and the key's name and look stay
+            look = [{"Title": "My key", "TitleColor": "#ff0000", "FontSize": 12}]
+
+            def sub_of(kp, made):
+                pid = (kp["0,0"].get("Settings") or {}).get("ProfileUUID")
+                return next((sd_keypad(pg) for i, pg in made if i == pid), None)
+            for src in kinds:
+                for dst in kinds:
+                    acts = [p("a", volume=33)] if "Single sound" in (src, dst) else [p("a", volume=33), p("b", mode=SD_MODES[3])]
+                    a, made = sd_new_key(src, "My key", copy.deepcopy(acts), 3, 2)
+                    kp = {"0,0": dict(a, States=copy.deepcopy(look)), "1,0": sd_stop_key()}
+                    more = sd_convert(kp, "0,0", dst, 3, 2, sub_of(kp, made))
+                    b = kp["0,0"]
+                    assert b["UUID"] == kinds[dst] and b["States"] == look and set(kp) == {"0,0", "1,0"}, (src, dst, b)
+                    got = list((sub_of(kp, made + more) or {}).values()) if dst == "Folder" else sd_sounds(b)
+                    got = [x for x in got if x["UUID"] == SD_PLAY]
+                    assert [x["Settings"] for x in got] == [x["Settings"] for x in acts], (src, dst)
+            # refused, with nothing changed: several sounds as one, more than a folder holds, other things in it, not a sound key
+            mixed = sd_wrap("Multi Action", "M", [p("a"), sd_stop_key()])
+            odd, pid, opg, _ = sd_folder("F", [p("a"), sd_stop_key()], 3, 2)
+            for a, kind, ins, why in ((sd_wrap("Random Action", "R", [p("a"), p("b")]), "Single sound", None, "2 sounds"),
+                                      (sd_wrap("Random Action", "R", [p(str(i)) for i in range(6)]), "Folder", None, "5"),
+                                      (mixed, "Random Action", None, "other"), (odd, "Random Action", sd_keypad(opg), "other"),
+                                      (odd, "Random Action", None, "isn't on this PC"), (sd_stop_key(), "Random Action", None, "sound"),
+                                      (sd_wrap("Random Action", "R", []), "Multi Action", None, "no sound"), (None, "Folder", None, "sound")):
+                kp = {"0,0": copy.deepcopy(a)}
+                was = copy.deepcopy(kp)
+                try:
+                    sd_convert(kp, "0,0", kind, 3, 2, copy.deepcopy(ins))
+                    raise AssertionError(f"changed: {why}")
+                except ValueError as e:
+                    assert why in str(e) and kp == was, (why, e)
+            # the soundboard's layout onto a page in use: new keys as set up; on a key in use its sounds are added, as they're set
+            fold, fid, fpg, _ = sd_folder("F", [p("f", volume=10)], 3, 2)
+            kp = {"0,0": sd_wrap("Random Action", "R", [p("r", volume=10)]), "1,0": fold, "2,0": sd_stop_key()}
+            s = lambda n, key, **k: {"path": f"C:/{n}.wav", "title": n.title(), "key": key, "mode": SD_MODES[0], "fade": SD_FADES[0],
+                                     "fade_len": 1, "volume": 77, "output": "", **k}
+            ss = [s("a", "1,1"), s("b", "2,1"), s("c", "1,2"), s("d", "2,2"), s("e", "2,2"), s("g", "3,2"), s("h", "3,2")]
+            keys = {"2,2": {"kind": "Multi Action", "title": "Both"}, "3,2": {"kind": "Folder", "title": "Two"}}
+            fin = sd_keypad(fpg)
+            play = lambda x: sd_play(x["path"], x["title"], x["mode"], x["fade"], x["fade_len"], x["volume"], x["output"])
+            lay = sd_layout(ss, keys, 3, 2)
+            n, made = sd_put(kp, lay, play, 3, 2, lambda a: fin if a.get("UUID") == SD_FOLDER else None)
+            assert n == 7 and files(sd_sounds(kp["0,0"])) == ["r", "a"] and sd_sounds(kp["0,0"])[1]["Settings"]["volume"] == 77
+            assert files([fin["1,0"], fin["2,0"]]) == ["f", "b"] and fin["2,0"]["Settings"]["volume"] == 77
+            assert kp["0,1"]["UUID"] == SD_PLAY and kp["1,1"]["UUID"] == SD_KINDS["Multi Action"] and sd_title(kp["1,1"]) == "Both"
+            assert kp["2,1"]["UUID"] == SD_FOLDER and sd_title(kp["2,1"]) == "Two" and files(inside(made)) == ["g", "h"]
+            assert kp["2,0"]["UUID"] == SD_STOP
+            try:
+                sd_put({"2,0": sd_stop_key()}, sd_layout([s("a", "3,1")], {}, 3, 2), play, 3, 2, lambda a: None)
+                raise AssertionError("put on a key that does something else")
+            except ValueError as e:
+                assert "3,1" in str(e) and "something else" in str(e), e
+            # and a folder as a key's action in a new profile
+            files_, _ = sd_profile_files("P", ("m", "dev", 3, 2), [s("a", "1,1"), s("b", "1,1"), s("c", "")],
+                                         {"1,1": {"kind": "Folder", "title": "Pair"}})
+            top = next(v for k, v in files_.items() if v.get("Name") == "P" and "Controllers" in v)
+            key = sd_keypad(top)["0,0"]
+            pgf = next(v for k, v in files_.items() if key["Settings"]["ProfileUUID"].upper() in k)
+            assert key["UUID"] == SD_FOLDER and sd_title(key) == "Pair" and files(sd_sounds({"Actions": list(sd_keypad(pgf).values())})) == ["a", "b"]
+        stored()
+
+        def merged():
+            """What Stream Deck changed on a page while it was being changed here: neither side's keys are lost."""
+            pg = lambda **k: {"Name": "n", "Controllers": [{"Type": "Keypad", "Actions": {p.replace("_", ","): {"UUID": v} for p, v in k.items()}}]}
+            kp = lambda d: {p: a["UUID"] for p, a in sd_keypad(d).items()}
+            was, mine = pg(k0_0="a", k1_0="b", k2_0="c"), pg(k0_0="A", k2_0="c", k0_1="new")
+            now = dict(pg(k0_0="a", k1_0="b", k2_0="C", k1_1="theirs"), Name="renamed")
+            before = copy.deepcopy((was, mine, now))
+            got = sd_merge(was, mine, now)
+            assert kp(got) == {"k0,0": "A", "k2,0": "C", "k1,1": "theirs", "k0,1": "new"} and got["Name"] == "renamed", got
+            assert (was, mine, now) == before and sd_merge(was, mine, was) is mine and sd_merge(was, mine, None) is mine
+            assert kp(sd_merge(was, pg(k0_0="mine"), pg(k0_0="theirs")))["k0,0"] == "mine"  # changed on both sides: as it is here
+            assert kp(sd_merge(was, was, now)) == kp(now)  # nothing changed here: as it is there
+            f = Path(d) / "push" / "ProfilesV3" / "X.sdProfile" / "Profiles" / "P" / "manifest.json"
+            f.parent.mkdir(parents=True)
+            f.write_text(json.dumps(was))
+            names, log = ("sd_running", "sd_stop", "sd_start"), []
+            keep = {n: shared(n) for n in names}
+            try:
+                set_shared("sd_running", lambda: True)
+                set_shared("sd_start", lambda: log.append("started"))  # it writes its own changes as it closes:
+                set_shared("sd_stop", lambda: log.append("closed") or bool(f.write_text(json.dumps(now))))
+                writes, seen = {f: copy.deepcopy(mine)}, {f: copy.deepcopy(was)}
+                sd_push(writes, {f.parents[2]}, Path(d) / "push", Path(d) / "push backups", seen)
+                assert kp(json.loads(f.read_text())) == kp(got) == kp(writes[f]) and seen[f] == now and log == ["closed", "started"]
+            finally:
+                for n in names:
+                    set_shared(n, keep[n])
+        merged()
+
+        def named():
+            """Keys, folders and randomizers are called after their sounds' files, without what Channel Mirror added to them."""
+            for n, want in (("new voice_both.wav", "New Voice"), ("AirHorn_both.mp3", "Air Horn"), ("song_left.wav", "Song Left"),
+                            ("song_right.wav", "Song Right"), ("song_fromL_both.wav", "Song L"), ("song_fromch3_left.wav", "Song Ch3 Left"),
+                            ("song_both_part02.wav", "Song 2"), ("song_fromR_both_part11.wav", "Song R 11"),
+                            ("hello_both_2.wav", "Hello (2)"), ("film_both (2).wav", "Film (2)"), ("y2mate.com - big_bass (128 kbps)_both.mp3",
+                            "Big Bass"), ("2026-11-28 20-05-00.wav", "28 Nov 20:05"), ("2026-11-28 20-05-00_both.wav", "28 Nov 20:05"),
+                            ("2026-11-28 20-05-00 (2).wav", "28 Nov 20:05 (2)"), ("Replay 2026-11-08 09-05-59_both.mkv", "Replay 8 Nov 09:05"),
+                            ("2026-13-99 20-05-00.wav", "2026-13-99 20-05-00"), ("both.wav", "Both"), ("_both.wav", "Both"),
+                            ("boom.wav", "Boom"), ("laugh 1.wav", "Laugh 1"), ("turn_left.wav", "Turn Left")):
+                assert sound_name("C:/x/" + n) == want, (n, sound_name("C:/x/" + n), want)
+            long = [sound_name(f"a very long recording name that goes on_both_part{i:02d}.wav") for i in (1, 12)]
+            long.append(sound_name("abcdefghijklmnopqrstuvwxyz_both_part12.wav"))
+            assert all(len(x) <= 20 for x in long) and long[2].endswith(" 12") and long[0].endswith(" 1") and long[1].endswith(" 12"), long
+            for names, want in ((["laugh 1", "laugh 2"], "Laugh"), (["Laugh1", "laugh2"], "Laugh"), (["song_both_part01", "song_both_part02"], "Song"),
+                                (["wolf howl far", "wolf howl near"], "Wolf Howl"), (["boom"], "Boom"), (["song_left", "song_right"], "Song"),
+                                (["2026-11-28 20-05-00", "2026-11-28 21-00-00"], "28 Nov"), (["film_both", "film_both (2)"], "Film"),
+                                (["boom", "airhorn"], ""), (["the wolf", "the fox"], ""), (["new voice", "new fx"], ""),
+                                (["1", "2"], ""), (["s1", "s2"], ""), (["wolfhound", "wolf"], ""), ([], "")):
+                assert sounds_name([f"C:/x/{n}.wav" for n in names]) == want, (names, sounds_name([f"C:/x/{n}.wav" for n in names]), want)
+            assert len(sounds_name([f"C:/x/a really long name for a sound {i}.wav" for i in "ab"])) <= 20
+            # how a key is listed: its own name, else its sounds'; a folder key has none
+            p = lambda n, t="": sd_play(f"C:/x/{n}.wav", t)
+            assert sd_name(p("laugh_both", "My\nkey")) == "My key" and sd_name(p("laugh_both")) == "Laugh"
+            assert sd_name(sd_wrap("Random Action", "", [p("laugh 1"), p("laugh 2")])) == "Laugh"
+            assert sd_name(sd_wrap("Random Action", "", [p("boom"), p("airhorn")])) == "Boom + 1 more"
+            assert sd_name(sd_wrap("Random Action", "Hype", [p("boom")])) == "Hype" and sd_name(sd_stop_key()) == "STOP"
+            assert sd_name(dict(sd_stop_key(), States=[{}])) == "" and sd_name(dict(p("x"), Settings=None)) == ""
+            assert [sd_title(x) for x in sd_plays_like(["C:/x/new voice_both.wav"])] == ["New Voice"]
+        named()
+
+        def alike():
+            """New sounds play as those they join: what all of these share; else as most of the similar ones do."""
+            snd = lambda n, mode=0, fade=0, secs=1, vol=100, out="": dict(sd_play(f"C:/{n}.wav", n), Settings={
+                "actionType": mode, "fadeType": fade, "fadeLen": secs, "volume": vol, "outputType": out, "path": f"C:/{n}.wav"})
+            of = lambda s: [s["Settings"][k] for k in ("actionType", "fadeType", "fadeLen", "volume", "outputType")]
+            normal = [0, 0, 1, 100, ""]
+            new = lambda n="new": sd_play(f"C:/{n}.wav", n)
+
+            def put(*groups, heard=None, name="new"):
+                was = copy.deepcopy(groups)
+                p = new(name)
+                sd_like([p], list(groups), heard)
+                assert groups == was and p["Settings"]["path"] == f"C:/{name}.wav"  # the ones there are never touched
+                return of(p)
+            same = [snd("a", 1, 2, 3, 40, "{x}"), snd("b", 1, 2, 3, 40, "{x}")]
+            assert put(same) == [1, 2, 3, 40, "{x}"]  # all match: mirrored, without hearing anything
+            assert put([]) == normal and put() == normal and put([], same) == [1, 2, 3, 40, "{x}"]  # (the page it's on)
+            assert put(same, [snd("z", 3, 3, 9, 1)]) == [1, 2, 3, 40, "{x}"]  # the button's own come first
+            assert put([new("new")], same) == [1, 2, 3, 40, "{x}"]  # (itself says nothing)
+            h = lambda kind, level=-20.0: {"kind": kind, "level": level, "secs": 2.0}
+            mix = [snd("v1", 1, vol=40), snd("v2", 1, vol=40), snd("v3", 1, vol=70), snd("f1", 2, vol=90), snd("f2", 2, vol=90)]
+            heard = {"C:/new.wav": h("voice"), **{f"C:/{n}.wav": h("voice") for n in ("v1", "v2", "v3")},
+                     **{f"C:/{n}.wav": h("effect") for n in ("f1", "f2")}}
+            assert put(mix, heard=heard) == [1, 0, 1, 40, ""]  # as most of the voices
+            assert put(mix, heard={**heard, "C:/new.wav": h("effect")}) == [2, 0, 1, 90, ""]
+            assert put(mix, heard={**heard, "C:/new.wav": h("music / ambience")}) == normal  # none like it: as it was
+            assert put(mix, same, heard={**heard, "C:/new.wav": h("music / ambience")})[:1] == [1]  # (then the page's, if one)
+            assert put(mix) == normal and put(mix, heard={"C:/new.wav": h("voice")}) == normal  # not heard: not guessed
+            # each setting by itself: every voice has its own volume, yet they share a mode; the nearest in loudness gives it
+            own = [snd("v1", 1, vol=40), snd("v2", 1, vol=55), snd("f1", 2, vol=90)]
+            lv = {"C:/new.wav": h("voice", -18.0), "C:/v1.wav": h("voice", -30.0), "C:/v2.wav": h("voice", -19.0),
+                  "C:/f1.wav": h("effect", -18.0)}
+            assert put(own, heard=lv) == [1, 0, 1, 55, ""]
+            assert put(own, heard={**lv, "C:/new.wav": h("voice", -33.0)}) == [1, 0, 1, 40, ""]
+            assert put(own, heard={**lv, "C:/v2.wav": h("voice", None)}) == [1, 0, 1, 40, ""]  # (a silent one is far off)
+            # a key's odd settings (a missing one is the normal one; a wrong type is none)
+            odd = [dict(snd("o"), Settings={"path": "C:/o.wav", "volume": "loud", "fadeType": [1]}), dict(snd("p"), Settings=None)]
+            assert put(odd) == normal and put([dict(snd("o"), Settings={"path": "C:/o.wav", "volume": 5})]) == [0, 0, 1, 5, ""]
+            # what must be heard: nothing while all match; the files in question when they don't, the nearest first, not endless
+            assert sd_unlike([new()], [same]) == [] and sd_unlike([new()], []) == []
+            assert sd_unlike([new()], [mix])[:2] == ["C:/new.wav", "C:/v1.wav"] and len(sd_unlike([new()], [mix])) == 6
+            assert sd_unlike([new()], [same, mix]) == []  # (every setting is known from the button itself)
+            many = [snd(f"m{i}", vol=i % 100) for i in range(300)]
+            assert len(sd_unlike([new()], [many])) <= 70 and sd_unlike([new()], [mix, many])[:6] == sd_unlike([new()], [mix])
+            assert sd_listen(str(Path(d) / "bed.wav"), 3)["secs"] < 3.1 < sd_listen(str(Path(d) / "bed.wav"))["secs"]
+            got = sd_hear([str(mono), "C:/not there.wav"])  # one that can't be read is left out
+            assert list(got) == [str(mono)] and got[str(mono)]["kind"], got
+            # which ones those are: a folder's; a button's own, then its page's; an empty key's page
+            kp = {"0,0": sd_wrap("Random Action", "R", same), "1,0": snd("c"), "2,0": None, "0,1": sd_stop_key()}
+            names = lambda gs: [[x["Settings"]["path"] for x in g] for g in gs]
+            assert names(sd_groups(kp, "0,0")) == [["C:/a.wav", "C:/b.wav"], ["C:/a.wav", "C:/b.wav", "C:/c.wav"]]
+            assert names(sd_groups(kp, "2,0"))[-1] == ["C:/a.wav", "C:/b.wav", "C:/c.wav"]
+            assert names(sd_groups(kp, "0,0", {"0,0": snd("in")})) == [["C:/in.wav"]]
+            # and on the key itself: a randomizer, a Multi Action, a sound key, a folder, an empty key; swapped: its own stay
+            for kind in ("Random Action", "Multi Action"):
+                kp = {"0,0": sd_wrap(kind, "R", copy.deepcopy(same))}
+                kp["0,0"]["Actions"].append({"Actions": []})
+                assert sd_bind(kp, "0,0", [new()], 3, 2) == (1, [])
+                acts = kp["0,0"]["Actions"][0]["Actions"]
+                assert [of(x) for x in acts] == [[1, 2, 3, 40, "{x}"]] * 3 and kp["0,0"]["Actions"][1:] == [{"Actions": []}], acts
+                assert sd_bind(kp, "0,0", [new()], 3, 2) == (0, [])
+            kp = {"0,0": snd("one", 1, 2, 3, 40)}
+            sd_bind(kp, "0,0", [new()], 3, 2)
+            assert [of(x) for x in sd_random_list(kp["0,0"])] == [[1, 2, 3, 40, ""]] * 2
+            fold, _, fpage, _ = sd_folder("F", [copy.deepcopy(mix[0]), copy.deepcopy(mix[3])], 3, 2)
+            inside = sd_keypad(fpage)
+            sd_bind({"0,0": fold}, "0,0", [new()], 3, 2, inside, heard=heard)
+            assert of(inside["0,1"]) == [1, 0, 1, 40, ""], inside
+            kp = {"0,0": copy.deepcopy(same[0])}
+            sd_bind(kp, "1,0", [new()], 3, 2, new="key")
+            assert of(kp["1,0"]) == [1, 2, 3, 40, "{x}"]
+            vts = sd_vts_key("m" * 32, "h" * 32, "Bg")  # anything but sounds: as it is
+            kp, was = {"0,0": sd_wrap("Random Action", "R", copy.deepcopy(same))}, copy.deepcopy(vts)
+            sd_bind(kp, "0,0", [vts], 3, 2)
+            assert vts == was
+        alike()
+
         def recorded():  # OBS's recording folders and recordings, and their sound as wav
             root, vid = Path(d) / "obs-studio", Path(d) / "obs videos"
             for n, ini in (("One", "[Output]\nMode=Advanced\n[SimpleOutput]\nFilePath={0}/simple\n"
@@ -1217,7 +1631,8 @@ def selftest():
         listing = {"name": "PC-B", "deck": [{"profile": "Main", "grid": [5, 3], "pages": [{"name": "Page 1", "keys": {
             "0,0": peer_key(sd_play(Path(d) / "secret folder" / "boom.wav", "Boom"))}}]}],
             "vts": {"models": ["Wolf"], "model": "Wolf", "backgrounds": ["sky.png"]}}
-        assert listing["deck"][0]["pages"][0]["keys"]["0,0"] == {"title": "Boom", "kind": "Sound", "sounds": ["boom.wav"]}
+        assert listing["deck"][0]["pages"][0]["keys"]["0,0"] == {"title": "Boom", "kind": "Sound", "sounds": ["boom.wav"],
+                                                                  "uuid": SD_PLAY}
         answer = [True]
 
         def ask_b(kind, info):
@@ -1524,6 +1939,83 @@ def selftest():
                 raise AssertionError(f"took {bad}")
             except ValueError:
                 pass
+        # sounds added to a key there, whatever it is: on its own, with the mark of the key as it was seen; a strict form
+        def added():
+            k = {"title": "Hype", "kind": "Random x2", "uuid": "u", "sounds": ["a.wav"]}
+            assert peer_mark(None) == peer_mark({}) == "" and len(peer_mark(k)) == 16
+            assert len({peer_mark(dict(k, **x)) for x in ({}, {"title": "X"}, {"kind": "Random x3"}, {"uuid": "v"})}) == 4
+            op = {"op": "add", "page": 0, "page_name": "Page 1", "key": "2,0", "files": [0, 1], "title": "Clips", "new": "key",
+                  "swap": False, "mark": peer_mark(k)}
+            spec = {"profile": "Main", "ops": [op]}
+            assert peer_proposal("edit", spec, 2) == spec
+            lines = " ".join(peer_summary("edit", peer_proposal("edit", spec, 2), ["C:/x/one.wav", "C:/x/two.wav"]))
+            assert "key 3,1" in lines and "one.wav" in lines and "added" in lines and "C:/x" not in lines, lines
+            assert "instead" in " ".join(peer_summary("edit", peer_proposal("edit", {"profile": "Main", "ops": [
+                dict(op, swap=True, files=[0])]}, 1), ["C:/x/one.wav"]))
+            for bad in ({"new": "exe"}, {"new": None}, {"swap": "yes"}, {"mark": "zz"}, {"mark": None}, {"mark": "a" * 17},
+                        {"title": "x" * 61}, {"title": "a\nb"}, {"files": []}, {"files": [0, 0, 5]}, {"heard": {}}, {"direct": True},
+                        {"key": "a"}, {"action": {}}, {"key": "00,00"}, {"key": "02,0"}, {"key": "\u0660,\u0660"}, {"key": "2,0\n"}):
+                try:
+                    peer_proposal("edit", {"profile": "Main", "ops": [{**op, **bad}]}, 2)
+                    raise AssertionError(f"took {bad}")
+                except ValueError:
+                    pass
+            for ops in ([op, {"op": "clear", "page": 0, "page_name": "Page 1", "key": "0,0"}], [dict(op, files=[0]), dict(op, files=[1])]):
+                try:
+                    peer_proposal("edit", {"profile": "Main", "ops": ops}, 2)
+                    raise AssertionError("took sounds for a key together with other changes")
+                except ValueError as e:
+                    assert "on its own" in str(e), e
+            for more in ({"heard": {}}, {"direct": True}):  # what only the receiving PC says itself
+                try:
+                    peer_proposal("edit", dict(spec, **more), 2)
+                    raise AssertionError(f"took {more}")
+                except ValueError:
+                    pass
+            # its Stream Deck, as the key window here reads one; whatever it answers
+            rnd = peer_key(sd_wrap("Random Action", "Hype", [sd_play("C:/secret/a.wav", "A"), sd_play("C:/secret/b.wav", "B")]))
+            dk = peer_deck({"devices": [{"name": "XL"}], "deck": [{"profile": "Main", "device": "XL", "grid": [8, 4], "pages": [
+                {"name": "Page 1", "keys": {"2,0": rnd, "x": rnd, "99,999": rnd, "3,0": None}}]}]})
+            assert dk["profiles"]() == ["Main"] and dk["grid"]("Main") == (8, 4) and dk["device"]("Main") == "XL"
+            (name, at), = dk["pages"]("Main")
+            a = dk["keys"](at)["2,0"]
+            assert name == "Page 1" and list(dk["keys"](at)) == ["2,0"] and at == ("Main", 0)
+            assert len(sd_random_list(a)) == 2 and sd_title(a) == "Hype" and a["mark"] == peer_mark(rnd) and dk["devices"] == ["XL"]
+            bare = {"title": "", "kind": "Random x2", "uuid": rnd["uuid"], "sounds": ["laugh 1.wav", "laugh 2.wav"]}
+            solo = {"title": "", "kind": "Sound", "uuid": SD_PLAY, "sounds": ["big_boom_both.wav"]}
+            dk = peer_deck({"deck": [{"profile": "P", "grid": [5, 3], "pages": [{"name": "Page 1", "keys": {"0,0": bare, "1,0": solo, "2,0": dict(
+                solo, sounds=[5, None]), "3,0": dict(solo, sounds="x")}}]}]})
+            ks = dk["keys"](("P", 0))  # (listed by their sounds' names there too; the mark is of what it really said)
+            assert [sd_name(ks[k]) for k in ("0,0", "1,0")] == ["Laugh", "Big Boom"] and ks["0,0"]["mark"] == peer_mark(bare)
+            assert len(sd_random_list(ks["0,0"])) == 2 and set(ks) == {"0,0", "1,0", "2,0", "3,0"}
+            for odd in ({}, {"deck": "x"}, {"deck": [1, {}, {"profile": 5}]}, {"deck": [{"profile": "P", "grid": "x", "pages": 3}]},
+                        {"deck": [{"profile": "P", "grid": [10 ** 9, -1], "pages": [{"name": "Q", "keys": []}, 7]}], "devices": 5}):
+                dk = peer_deck(odd)
+                for lb in dk["profiles"]():
+                    c, r = dk["grid"](lb)
+                    assert 0 < c <= 16 and 0 < r <= 16 and all(dk["keys"](at) == {} for _, at in dk["pages"](lb)), odd
+            t0 = time.time()  # an answer made to choke the window: cut to what a Stream Deck could have
+            dk = peer_deck({"deck": [{"profile": "P", "pages": [{"name": "Q", "keys": {"0,0": dict(bare, sounds=["a"] * 10 ** 6, title="t" * 10 ** 6,
+                kind="k" * 10 ** 6 + " x999")}}]}], "devices": [{"name": "d" * 10 ** 6 + chr(10) + "x"}]})
+            a = dk["keys"](("P", 0))["0,0"]
+            assert len(sd_sounds(a)) <= 999 and len(sd_title(a)) <= 200 and len(a["Name"]) <= 200 and len(dk["devices"][0]) <= 60, len(a["Name"])
+            assert dk["keys"](("P", 0)) is dk["keys"](("P", 0)) and dk["devices"][0].isprintable() and time.time() - t0 < 2
+            many = peer_deck({"deck": [{"profile": "P", "pages": [{"name": "Q", "keys": {f"{c},0": dict(bare, kind="Random x5", sounds=["a"] * 10 ** 5)
+                for c in range(16)}}, {"name": "R", "keys": {f"{c},0": dict(bare, kind="Random x5", sounds=["a"] * 10 ** 5) for c in range(16)}}]}]})
+            named_ = [sum(1 for a in many["keys"](("P", i)).values() if a.get("Settings")) for i in (0, 1)]
+            assert named_ == [16, 5], named_  # (999 names a key at most, 20000 in all; the keys themselves are all there)
+            try:
+                peer_deck({"deck": [{"profile": f"P{i}", "pages": [{"name": "Q", "keys": {f"{c},{r}": solo for c in range(16) for r in range(16)}}]}
+                                    for i in range(100)]})
+                raise AssertionError("took 25600 keys")
+            except ValueError as e:
+                assert "too many" in str(e), e
+            try:
+                peer_deck({"deck": [{"profile": "Main", "pages": [{"name": "Page 1", "keys": {"0,0": {"title": "x", "kind": "Sound"}}}]}]})
+                raise AssertionError("an older Channel Mirror's answer was taken")
+            except ValueError as e:
+                assert "update" in str(e), e
+        added()
         mir = {"settings": {"sources": ["L"], "targets": ["left"], "length": "1:30", "split": True, "parts": "3",
                             "output_type": "audio"}}
         assert peer_proposal("mirror", mir, 1) == mir

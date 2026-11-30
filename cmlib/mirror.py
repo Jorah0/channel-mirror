@@ -10,7 +10,7 @@ def probe(path):
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "a:0", "-of", "json",
          "-show_entries", "stream=codec_name,channels,channel_layout,bit_rate,sample_rate", str(path)],
-        capture_output=True, text=True, creationflags=NO_WINDOW)
+        capture_output=True, text=True, creationflags=NO_WINDOW, timeout=120)
     streams = json.loads(out.stdout or "{}").get("streams")
     if out.returncode or not streams:
         raise ValueError(f"No readable audio stream in {Path(path).name}")
@@ -333,6 +333,49 @@ def clean_name(text, limit=20):
             if s.count(o) > s.count(c):
                 s = s[:s.rfind(o)].rstrip(" -,;:")
     return s or str(text).strip()[:limit]
+
+
+def sound_name(path, limit=20):
+    """What a sound's key is called: its file's name (clean_name) without what Channel Mirror added to it ("song_both" ->
+    "Song"; a channel, side, part or number that tells files apart stays, after it: "Song L", "Song Left", "Song 2",
+    "Song (2)"); a date and time, as OBS names its recordings, the short way ("28 Nov 20:05")."""
+    import datetime
+    import re
+
+    def when(m):
+        try:
+            d = datetime.datetime.strptime(f"{m[1]} {m[2]}:{m[3]}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            return m[0]
+        return f"{d.day} {d:%b %H:%M}"
+    stem, more = Path(str(path)).stem, ""
+    # ponytail: told by the name alone, so a sound of your own called "we_both" is "We" too; its key can be renamed
+    m = re.fullmatch(r"(.+?)(?:_from(M|L|R|ch\d+))?_(both|left|right)(?:_part(\d+))?(?:_(\d+)| \((\d+)\))?", stem)
+    if m:
+        again = m[5] or m[6]
+        stem, more = m[1], "".join(f" {x}" for x in (m[2] and m[2][0].upper() + m[2][1:], m[3] != "both" and m[3].title(),
+                                                     m[4] and int(m[4]), again and f"({again})") if x)
+    stem = re.sub(r"(\d{4}-\d\d-\d\d)[ _T](\d\d)[-.:](\d\d)[-.:]\d\d", when, stem)
+    return clean_name(stem, max(1, limit - len(more))) + more
+
+
+def sounds_name(paths, limit=20, more=False):
+    """What a folder or randomizer of these sounds is called: the words all their names begin with ("laugh 1", "laugh 2" ->
+    "Laugh"); none: "", or with more the first one and how many more there are."""
+    import re
+    paths = list(paths)
+    if len(paths) < 2:
+        return sound_name(paths[0], limit) if paths else ""
+    same = []
+    for ws in zip(*(re.sub(r"[\s\d():#_.-]+$", "", sound_name(p, 80)).split() for p in paths)):
+        if len({w.lower() for w in ws}) > 1:
+            break
+        same.append(ws[0])
+    t = " ".join(same).rstrip(" -,;:&+(")
+    if len(t) > 1 and t.lower() not in ("an", "the", "my", "new"):  # (says nothing by itself)
+        return clean_name(t, limit)
+    rest = f" + {len(paths) - 1} more"
+    return sound_name(paths[0], limit - len(rest)) + rest if more else ""
 
 
 def sound_folders(folder):

@@ -85,6 +85,17 @@ $s.TargetPath = (Get-Command pythonw).Source; $s.Arguments = "`"$PWD\channel_mir
    (`C:\music\album\song.mp3` -> `C:\music\album\Channel Mirror output\song_left.mp3`).
    Set (type or **Browse...**): one subfolder per source folder (`<output>\album\song_left.mp3`).
 4. **Run**. One file is written per input × source × output. Settings and output folder are remembered.
+   With **Then put them on Stream Deck keys** ticked, a window asks after each Run which key gets the files: on any of this
+   PC's Stream Decks or a **linked computer's**. Click a folder, a randomizer, a Multi Action or a sound key to add them to
+   it, or an empty key for a key each, a new folder or a new randomizer; Cancel leaves them in the output folder. They play
+   like the sounds they join: every setting (mode, fade, fade length, volume, output device) those all share is copied;
+   where they differ, the one most of the *similar* clips there use - the same kind (voice / effect / music), as Check
+   levels hears it - first in the folder or action itself, then on its page. With nothing similar they keep the normal
+   settings. The sounds already there are never changed. A video's sound goes on the key as a wav beside it.
+
+**Names** come from the sounds' file names everywhere a key, folder or randomizer is made or listed: `new voice_both.wav`
+is *New Voice*, `song_left` *Song Left*, part 2 *Song 2*, an OBS recording `2026-11-28 20-05-00` *28 Nov 20:05*. A folder or
+randomizer takes the words all its sounds begin with (*laugh 1*, *laugh 2* -> *Laugh*). Every name can be changed.
 
 Output names: `song_left.mp3`, `song_right.mp3`, `song_both.mp3`. When several sources are ticked
 the source is added: `song_fromR_left.mp3`. The source format and bitrate are kept where possible.
@@ -94,10 +105,14 @@ the source is added: `song_fromR_left.mp3`. The source format and bitrate are ke
 Turns sounds (picked files, a folder, or what the Channel Mirror tab just wrote) into Stream Deck **Play Audio** keys.
 
 1. **Device**: decks come from your own Stream Deck profiles. A deck that is plugged in right now is listed first as `[connected]`. Columns/Rows set the key grid.
-2. **Map keys**: click a key on the grid. Then use *Add folder to this key* (every sound in the folder goes on that one key), *Add files to this key*, or *Selected sounds -> this key*. Set the key's **Action** (Single sound / Multi Action = all play at once / Random Action = one random sound per press) and its **Key name**. Sounds with no key fill the free keys in order.
-3. **Sound settings** (per sound): name, Play / Stop, Play / Overlap, Play / Restart or Loop / Stop, fade (in/out/both, 1-5 s), volume, output device.
-   **One key per sound, in folders of N** (tick it below the sound list): instead of the key mapping, every sound gets its own key inside a folder, in list order, playing **once** or on a **loop** (or as set per sound). When a folder is full the next one is made (`name`, `name 2`...); the folder keys fill the page. *Scale volume...* multiplies the volume of the selected sounds (or all) by a percentage.
-4. **Send to Stream Deck**: with *Install directly* ticked (the default when Stream Deck is installed), the profile goes straight into Stream Deck. Stream Deck is closed and reopened, and there's no import prompt. Otherwise it writes `%LOCALAPPDATA%\ChannelMirror\Stream Deck profiles\<name>.streamDeckProfile` (audio bundled inside) and opens it. Stream Deck then asks you to import it as a new profile.
+2. **Put them on**: a profile that's in Stream Deck, and its **Page** (folders too) - the grid shows what's on its keys - or *A new profile*. Sounds only go on keys you put them on there, and what's on the page stays. *Refresh* looks again (it also looks by itself when you open the tab): new profiles and pages, keys you changed in Stream Deck, decks plugged in. What you change in Stream Deck meanwhile is kept (a key changed on both sides is as it is in Channel Mirror).
+3. **Map keys**: pick sounds in the list, click a key and press *Picked sounds here* (or drag them onto it); *Add folder...* / *Add files...* put a folder's or some files' sounds on that key. Set the key's **Action** - Single sound / Multi Action = all play at once / Random Action = one random sound per press / Folder = a key each inside - and its **Key name**. On a key that's in use they're added to it (a folder, randomizer, Multi Action or sound key), as they're set in the list; a key that does something else is refused.
+   **In sets of N**: the picked sounds (or all without a key), so many to each key, as the action you choose, on the free keys from the selected one on. What doesn't fit stays picked for another page.
+   **Keys that are there**: *Change key* stores its sounds as another Action and renames it (its sounds, their settings and its look stay), *Edit key...* opens all of it, *Clear key* deletes it (it asks), dragging moves it, double-click opens a folder (or edits). Each is one Undo.
+   In a new profile, sounds with no key fill the free keys in order.
+4. **Sound settings** (per sound): name, Play / Stop, Play / Overlap, Play / Restart or Loop / Stop, fade (in/out/both, 1-5 s), volume, output device.
+   **One key per sound, in folders of N** (for a new profile; tick it below the sound list): instead of the key mapping, every sound gets its own key inside a folder, in list order, playing **once** or on a **loop** (or as set per sound). When a folder is full the next one is made (`name`, `name 2`...); the folder keys fill the page. *Scale volume...* multiplies the volume of the selected sounds (or all) by a percentage.
+5. **Send to Stream Deck**: onto a page that's there, as one change (Undo takes it back; a backup first): Stream Deck closes and reopens for a moment. A new profile: with *Install directly* ticked (the default when Stream Deck is installed), the profile goes straight into Stream Deck. Stream Deck is closed and reopened, and there's no import prompt. Otherwise it writes `%LOCALAPPDATA%\ChannelMirror\Stream Deck profiles\<name>.streamDeckProfile` (audio bundled inside) and opens it. Stream Deck then asks you to import it as a new profile.
 
 ## Stream Deck editor tab
 
@@ -140,6 +155,16 @@ Puts sounds into a profile already in Stream Deck, each on its own key, in folde
 1. **Sounds**: add files, a folder, or what the Channel Mirror tab just wrote. They go in name order (`track2` before `track10`).
 2. **How each key plays**: **Play once** (press again to stop) or **Loop** (repeats until pressed again), with fade, volume and output device.
 3. **Volume**: tune each sound to your OBS levels and/or scale every volume by a percentage. *Check levels...* listens to each file and shows where it would sit before anything changes.
+   Too loud: the key's volume goes down. Too quiet: it goes up, and where full volume isn't enough a **louder copy** of the
+   file is made (`%LOCALAPPDATA%\ChannelMirror\Louder copies`): a 24-bit wav with every sample only multiplied, at the same
+   rate, so no quality is lost, and its peaks stay under -1 dB (true peak), so it never clips - a sound that would is made as
+   loud as it goes, and the list says how much it's still under. The original isn't touched, every new tuning starts from it
+   again, and once no copy is needed the key plays the original again. *My OBS levels...* turns it off. The same in the soundboard
+   and the editor.
+   **Nothing is applied before it's verified**: every change is really made and measured first (the copy must be the same sound,
+   sample for sample, on its goal and not clipping; one that isn't is never applied), and you can play each sound *as it is now*
+   and *as it will be* before pressing Apply. Close changes nothing. This goes for Check levels, Tune to level, Match loudness,
+   Import's Tune and *Tune new sounds as they're added*.
 4. **Folders**: a name and how many sounds go in each folder (up to a full page; one key is the back key). More sounds = more folders: `name`, `name 2`, `name 3`...
 5. **Where the folders go**: pick a profile and browse its pages (folder pages too). Keys in use are grey and can't be picked, so nothing is doubled up or overwritten. Click free keys in order: folder 1, 2, 3... If you pick fewer keys than folders, the rest go on the next free keys after your last pick.
 
@@ -214,7 +239,7 @@ Control OBS from Channel Mirror - on this PC, or on a linked computer's - and fe
 
 **OBS recordings to wav** - *Recordings...* beside *Start recording* lists what OBS recorded on this PC, newest first, in any format OBS writes (mkv, mp4, mov, flv, ...). It finds the folders by itself: the one OBS says (when connected) and the ones in its profiles' settings, which are only read; *Folder...* picks another. Select the recordings you want, the audio **track** (OBS can record several; or *All tracks mixed*), the **folder** the wav files go to, and what **then** happens:
 - *Nothing more*: they're in the folder (and offered in the soundboard and *From Channel Mirror...*).
-- *Put them on a Stream Deck key...*: click the key - a **folder** takes them inside, a **randomizer** gets them added, a **sound key** (a preset button) gets them added or plays the new one instead (its name, volume and settings stay), an **empty key** becomes a key each, a new folder or a new randomizer. One undo in the Stream Deck editor; sent to Stream Deck (with any editor changes not sent yet).
+- *Put them on a Stream Deck key...*: click the key, on this PC's Stream Decks or a linked computer's - a **folder** takes them inside, a **randomizer** or Multi Action gets them added, a **sound key** (a preset button) gets them added or plays the new one instead (its name, volume and settings stay), an **empty key** becomes a key each, a new folder or a new randomizer. They get the settings of the sounds they join, as after a Run. One undo in the Stream Deck editor; sent to Stream Deck (with any editor changes not sent yet).
 - *Send to [PC]*: sent to that linked computer's Import to folders, accepted there.
 
 A wav never overwrites a file (a taken name becomes *name (2)*), and the recordings themselves are never changed. One that can't be converted - still being recorded, no such track - is named and doesn't stop the others. *From a linked computer...* fetches recordings from one. A linked computer sees this PC's OBS recordings - and the wavs made from them, wherever they'd be listed, and the keys that play them - only when it's ticked **May control OBS on this PC** (everything in a folder OBS records into or one wavs were made in, and what the Channel Mirror tab makes from a recording, counts as one - except in the recorder's, outputs, received or VTube Studio backgrounds folder when that's inside it; a portable OBS's folder is known once it was connected here. Keys that play them show there as *(private)*. Untick it and what it was offered stops working at once). What you send it yourself goes, ticked or not, and your phone remote still lists your keys and songs by name; a recording over 2 GB isn't offered over the link (convert it there first).
@@ -272,7 +297,9 @@ The list shows each linked computer's name, address, **linked until** (and days 
 - **Open its VTube Studio...** - its models and backgrounds; send backgrounds there, put in its Backgrounds folder once accepted (at once when it's ticked there), then that PC asks where to bind them.
 - **Record there / Stop there** (Screen recorder) - starts or stops a recording on the other PC (it's asked there); the finished file is sent back to you.
 
-**Nothing changes without a yes.** Every send, edit or recording request waits on the other PC until someone presses *Accept* there; *Decline* deletes what came. Either way the answer shows on the PC that sent it. Two things can be let through without it, each ticked for one computer on the receiving PC and off unless you turn it on: **May control OBS on this PC**, and **May put backgrounds into VTube Studio here** (below).
+**Nothing changes without a yes.** Every send, edit or recording request waits on the other PC until someone presses *Accept* there; *Decline* deletes what came. Either way the answer shows on the PC that sent it. Three things can be let through without it, each ticked for one computer on the receiving PC and off unless you turn it on: **May control OBS on this PC**, **May put backgrounds into VTube Studio here** and **May add sounds to Stream Deck keys here** (both below).
+
+**Sounds straight onto Stream Deck keys** - *Then put them on Stream Deck keys* (Channel Mirror tab) and OBS recordings can go onto a linked computer's keys: you see its decks, profiles, pages and keys, and click one. That PC is asked first (*Accept* shows which key that is there). With **May add sounds to Stream Deck keys here** ticked on it for this computer, they go on at once, as one Undo there, and its Stream Deck closes and reopens for a moment. The tick only covers **adding** sounds: replacing a key's sound, renaming, clearing and copying keys still ask - and so does adding while that PC has editor changes not sent yet, or after 1000 sounds or 2 GB since it was started, or twice within 10 seconds. What couldn't be added isn't kept. A key that changed since you looked is refused, and nothing is put there. Both PCs need this version.
 
 **Backgrounds straight into VTube Studio** - on the PC with VTube Studio, *Linked computers* tab, select the other computer and tick **May put backgrounds into VTube Studio here**. Pictures (png / jpg) and mp4s it sends as backgrounds then go straight into VTube Studio's Backgrounds folder there - nothing in it is overwritten; a different file with the same name goes in as *name (2)* - and a window on that PC asks **where to bind them**. Pick the model, the profile and page, and click a key:
 - a **folder**: they go inside, on its free keys;

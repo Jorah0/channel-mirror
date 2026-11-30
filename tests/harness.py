@@ -86,7 +86,9 @@ class App:
         self.tmp = Path(tempfile.mkdtemp(prefix="cm_test_"))
         self.errors, self.boxes, self.asked, self.sent = [], [], [], []
         self.yes, self.picks, self.texts = [], [], []  # queued answers: ask yes/no, file pickers, typed text
-        self.apis = {}
+        self.apis, self.played = {}, []  # played: what a level check played to test it (its file's level, or None = stop)
+        import winsound
+        winsound.PlaySound = lambda f, flags=0: self.played.append(cm.sd_listen(f)["level"] if f else None)  # never out loud
         tk.Tk.report_callback_exception = lambda root, *a: self.errors.append(a)
         for kind in ("showerror", "showinfo", "showwarning"):
             setattr(messagebox, kind, functools.partial(self._box, kind))
@@ -102,7 +104,7 @@ class App:
         for name, sub in (("SD_DIR", "StreamDeck"), ("SD_BACKUPS", "Stream Deck backups"),
                           ("SD_OUT", "Stream Deck profiles"), ("VTS_ASSETS", "VTube Studio"),
                           ("VTS_BACKUPS", "VTube Studio backups"), ("LINK_INBOX", "Incoming"),
-                          ("OBS_DIR", "obs-studio"), ("OBS_VIDEOS", "Videos")):
+                          ("OBS_DIR", "obs-studio"), ("OBS_VIDEOS", "Videos"), ("SD_LOUD", "Louder copies")):
             setattr(cm, name, t / sub)
         cm.SD_EXE = t / "no Stream Deck.exe"
         cm.MUSIC_NOW = t / "Now playing.txt"

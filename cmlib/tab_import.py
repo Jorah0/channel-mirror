@@ -1,7 +1,8 @@
 """The import tab."""
+import math
 from pathlib import Path
 from .core import AUDIO_EXT
-from .mirror import clean_name
+from .mirror import clean_name, sounds_name
 from .deck import (
     SD_AUTO,
     SD_DEFAULT_OUT,
@@ -12,13 +13,15 @@ from .deck import (
     sd_folders,
     sd_keypad,
     sd_kind,
+    sd_name,
     sd_level_rows,
     sd_listen,
     sd_play,
     sd_plays_like,
     sd_title,
+    sd_tune,
 )
-from .ui import DeckGrid, UI, ui_empty, ui_level_report, ui_obs_levels, ui_pick_sounds, ui_play_choice, ui_sound_form
+from .ui import DeckGrid, UI, sd_levels_text, ui_empty, ui_hold, ui_level_report, ui_obs_levels, ui_pick_sounds, ui_play_choice, ui_sound_form
 
 
 def import_tab(page, cfg, made, deck):
@@ -90,7 +93,7 @@ def import_tab(page, cfg, made, deck):
             if p not in files and p.suffix.lower() in AUDIO_EXT and p.is_file():
                 files.append(p)
         if files and not title.get().strip():
-            title.set(clean_name(files[0].parent.name))
+            title.set(sounds_name(files) or clean_name(files[0].parent.name))
         refresh()
 
     def remove():
@@ -139,26 +142,45 @@ def import_tab(page, cfg, made, deck):
     status = ttk.Label(left, style="Hint.TLabel")
     status.pack(anchor="w", pady=(6, 0))
 
+    def pct():
+        try:
+            return int(scale.get())
+        except (tk.TclError, ValueError):
+            return 100
+
     def level_rows():
         heard = {}
-        for i, f in enumerate(files, 1):
-            status.config(text=f"Listening {i}/{len(files)}: {f.name}...")
-            win.update()
-            try:
-                heard[str(f)] = sd_listen(f)
-            except Exception:
-                pass
+        with ui_hold(status):
+            for i, f in enumerate(files, 1):
+                status.config(text=f"Listening {i}/{len(files)}: {f.name}...")
+                win.update()
+                try:
+                    heard[str(f)] = sd_listen(f)
+                except Exception:
+                    pass
         status.config(text="")
-        stand = [{"Settings": {"path": str(f), "volume": int(v["volume"].get())}} for f in files]
-        return sd_level_rows(stand, heard, preset.get())
+        base = int(v["volume"].get())
+        stand = [{"Settings": {"path": str(f), "volume": base}} for f in files]
+        rows_ = sd_level_rows(stand, heard, preset.get())
+        for r in rows_:  # "then scale every volume" is in what's checked, verified and played
+            vol = base if r["new"] is None else r["new"]
+            to = max(0, min(100, round(vol * pct() / 100)))
+            if r["target"] is not None and to != vol:
+                r.update(new=to, target=r["target"] + 20 * math.log10(max(to, 1) / max(vol, 1)), verdict=f"{r['verdict']}, scaled to {to}")
+        return rows_
+
+    def what():
+        """What a check was about: as long as it's the same, it isn't asked again."""
+        return [(str(f), f.stat().st_mtime_ns if f.is_file() else 0) for f in files], preset.get(), v["volume"].get(), pct(), sd_levels_text()
 
     def check():
         if not files:
             return messagebox.showinfo("Check levels", "Add sounds first.", parent=win)
         rows_ = level_rows()
         if ui_level_report(win, rows_, {id(r["s"]): Path(r["s"]["Settings"]["path"]).name for r in rows_},
-                           preset.get()):
+                           preset.get(), "At Import, use"):
             tune_on.set(True)
+            ctx["ok"] = what(), rows_
 
     # 4. folders
     ff = ttk.LabelFrame(right, text="4. Folders")
@@ -185,8 +207,9 @@ def import_tab(page, cfg, made, deck):
     pr = ttk.Frame(tf)
     pr.pack(fill="x", pady=(6, 0))
     ttk.Label(pr, text="Profile").pack(side="left")
-    ttk.Combobox(pr, textvariable=prof_v, values=deck["profiles"](), state="readonly", width=44).pack(side="left",
-                                                                                                    padx=6)
+    prof_cb = ttk.Combobox(pr, textvariable=prof_v, values=deck["profiles"](), state="readonly", width=44,
+                           postcommand=lambda: prof_cb.config(values=deck["profiles"]()))
+    prof_cb.pack(side="left", padx=6)
     page_v = tk.StringVar()
     page_cb = ttk.Combobox(tf, textvariable=page_v, state="readonly", width=40)
     page_cb.pack(anchor="w", pady=6)
@@ -213,7 +236,7 @@ def import_tab(page, cfg, made, deck):
         if (cur(), pos) in picks:
             return f"Folder {picks.index((cur(), pos)) + 1}", UI["accent"], UI["on_accent"]
         if a:
-            return f"{(sd_title(a).replace(chr(10), ' ') or sd_kind(a))[:16]}\n(in use)", UI["other"], UI["muted"]
+            return f"{(sd_name(a) or sd_kind(a))[:16]}\n(in use)", UI["other"], UI["muted"]
         return f"{c + 1},{r + 1}", UI["empty"], UI["muted"]
 
     def click(pos, _e=None):
@@ -226,7 +249,7 @@ def import_tab(page, cfg, made, deck):
             picks.append(here)
         redraw()
     kgrid = DeckGrid(tf, tile, on_click=click,
-                    tip=lambda pos: "In use: " + (sd_title(page_keys(cur())[pos]).replace(chr(10), " ") or
+                    tip=lambda pos: "In use: " + (sd_name(page_keys(cur())[pos]) or
                                                   sd_kind(page_keys(cur())[pos])) if page_keys(cur()).get(pos)
                     else "Free - click to put the next folder here")
     kgrid.frame.pack(pady=4)
@@ -299,19 +322,23 @@ def import_tab(page, cfg, made, deck):
             return messagebox.showinfo("Import", f"These {len(files)} sounds need {n} folder(s). Pick a free key "
                                        "for each (any page), or pick one and leave free keys after it.", parent=win)
         base = int(v["volume"].get())
-        vols = {f: base for f in files}
+        vols, louder, bad = {f: base for f in files}, {}, []
         if tune_on.get():
-            for f, r in zip(files, level_rows()):
+            was, rows_ = ctx.pop("ok", (None, None))
+            if was != what():
+                rows_, was = level_rows(), None
+            if was is None and any(r["new"] is not None for r in rows_) and not ui_level_report(  # shown, verified and playable first
+                    win, rows_, {id(r["s"]): f.name for f, r in zip(files, rows_)}, preset.get()):
+                return status.config(text="Not imported: the levels weren't applied. Apply them in the list, or untick Tune.")
+            for f, r in zip(files, rows_):
                 if r["new"] is not None:
-                    vols[f] = r["new"]
-        try:
-            pct = int(scale.get())
-        except (tk.TclError, ValueError):
-            pct = 100
+                    bad += sd_tune([r], lambda text: (status.config(text=text), win.update()))[1]
+                    vols[f], louder[f] = r["new"], r["s"]["Settings"]["path"]
         plays = sd_plays_like(files, sd_play("", "", v["mode"].get(), v["fade"].get(), v["fade_len"].get(), base,
                                              v["output"].get()))
         for f, s in zip(files, plays):
-            s["Settings"]["volume"] = max(0, min(100, round(vols[f] * pct / 100)))
+            s["Settings"]["volume"] = max(0, min(100, round(vols[f] * (1 if f in louder else pct() / 100))))
+            s["Settings"]["path"] = louder.get(f, s["Settings"]["path"])
         name = title.get().strip()[:20] or "Sounds"
         cols, rows = grid()
         on = {p for p, _ in spots}
@@ -327,6 +354,7 @@ def import_tab(page, cfg, made, deck):
             f"{sd_title(key)} ({names.get(p, '?')}, key {'{},{}'.format(*(int(x) + 1 for x in k.split(',')))})"
             for (p, k), (key, _, _) in zip(spots, chunks)))
         deck["change"](put, msg)
+        msg += f". Couldn't make louder: {'; '.join(bad[:3])}" if bad else ""
         picks.clear()
         redraw()
         status.config(text=msg + ". Undo is here or in the Stream Deck editor tab; it's sent to Stream Deck from "

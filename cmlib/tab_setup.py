@@ -38,13 +38,13 @@ def setup_tab(page, cfg, live, restart):
     wf = ttk.LabelFrame(body, text="Window")
     wf.pack(fill="x", pady=(8, 0))
     to_bar = tk.BooleanVar(value=cfg.get("close_to_taskbar", True))
-    ttk.Checkbutton(wf, text="Close button minimizes to the taskbar (close it from the taskbar to quit)",
+    ttk.Checkbutton(wf, text="Close button minimizes (close it from the taskbar to quit)",
                     variable=to_bar, command=lambda: cfg.__setitem__("close_to_taskbar", to_bar.get())
-                    ).pack(anchor="w")
+                    ).pack(side="left", padx=(0, 18))
     boot = tk.BooleanVar(value=bool(install.startup_get()))
     ttk.Checkbutton(wf, text="Start Channel Mirror when Windows starts (minimized)", variable=boot,
                     command=lambda: install.startup_set(app_command() + ["--minimized"] if boot.get() else None)
-                    ).pack(anchor="w")
+                    ).pack(side="left")
 
     ff = ttk.LabelFrame(body, text="Folders")
     ff.pack(fill="x", pady=(8, 0))
@@ -104,7 +104,7 @@ def setup_tab(page, cfg, live, restart):
 
     for i, (key, name, what) in enumerate(SETUP_ITEMS, start=1):
         lab = ttk.Frame(ff)
-        lab.grid(row=i, column=0, sticky="w", padx=(0, 12), pady=2)
+        lab.grid(row=i, column=0, sticky="w", padx=(0, 12))
         ttk.Label(lab, text=name, style="Name.TLabel").pack(anchor="w")
         ttk.Label(lab, text=what, style="Hint.TLabel").pack(anchor="w")
         rows[key] = {"path": tk.StringVar()}
@@ -122,7 +122,7 @@ def setup_tab(page, cfg, live, restart):
         show(key)
 
     bar = ttk.Frame(body)
-    bar.pack(fill="x", pady=(8, 0))
+    bar.pack(side="bottom", fill="x", pady=(8, 0), before=body.pack_slaves()[0])  # on screen in a low window too
     ttk.Button(bar, text="Restart now", command=restart).pack(side="right")
     note = ttk.Label(bar, style="Hint.TLabel", wraplength=760, justify="left", text=(
         "Folders you pick are used straight away; for the Stream Deck folder and app, restart Channel Mirror."))

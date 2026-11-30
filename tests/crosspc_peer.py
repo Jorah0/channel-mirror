@@ -44,7 +44,7 @@ cm.ui_proposal = lambda parent, title, lines: (log(proposal=title, lines=lines),
 pushed = []
 a_sd = work / "A_SD"
 cm.SD_DIR, cm.SD_BACKUPS, cm.OBS_DIR = a_sd, work / "A_backups", work / "A_obs"
-cm.sd_push = lambda writes, folders, sd_dir=None, backups=None: (
+cm.sd_push = lambda writes, folders, sd_dir=None, backups=None, was=None: (
     log(pushed=sorted(str(p) for p in writes)), cm.sd_save(writes, folders, a_sd, work / "A_backups"))[1]
 cm.sd_start = lambda: log(started=True)
 cm.sd_running = lambda: False

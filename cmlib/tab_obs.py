@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from .core import secret_keep, secret_read, settings_put
+from .deck import sd_comes_from
 from .mirror import clean_name
 from .link import link_public_network
 from .peers import LINK_AUDIO, PEER_FILES, peer_check_files, peer_obs, peer_proposal
@@ -599,6 +600,9 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
         the app's own folders is nearer. Everything is, until it's known where OBS records here. look = the file itself
         too (a link to another): not for a path that may be on a drive that's gone."""
         if st.get("rec_dirs") is None:
+            return True
+        f = sd_comes_from(f)  # (a louder copy is as private as what it was made from, also once that's gone)
+        if not f:
             return True
         key = (len(oc.get("private", [])), tuple(map(str, own())), time.monotonic() // 5)
         if st.get("marks", (None,))[0] != key:  # (worked out once for a whole list of files)

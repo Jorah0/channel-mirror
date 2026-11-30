@@ -33,7 +33,7 @@ from .deck import (
     sd_label,
     sd_level_rows,
     sd_listen,
-    sd_match_loudness,
+    sd_match_rows,
     sd_missing,
     sd_move,
     sd_multis,
@@ -43,6 +43,8 @@ from .deck import (
     sd_pages,
     sd_plays_like,
     sd_profiles,
+    sd_look_again,
+    sd_merge,
     sd_push,
     sd_reachable,
     sd_relink,
@@ -54,6 +56,7 @@ from .deck import (
     sd_split,
     sd_stop_key,
     sd_title,
+    sd_tune,
     sd_wrap,
 )
 from .ui import (
@@ -66,6 +69,7 @@ from .ui import (
     ui_background,
     ui_cell_edit,
     ui_keys,
+    ui_hold,
     ui_level_report,
     ui_menu,
     ui_multi_rows,
@@ -93,7 +97,9 @@ def sd_editor_tab(page, cfg, made=()):
     kinds = {u for u in SD_KINDS.values() if u}  # Multi Action / Random Action ids
     grids = {v[1]: v[2:] for v in sd_devices(plugged=plugged).values()}  # device id -> (cols, rows)
     profs = {}
-    for folder, m in sd_profiles():
+
+    def called(folder, m, plugged):
+        """What a profile is listed as: the one name it keeps while the app is open."""
         did = m.get("Device", {}).get("UUID", "")
         try:
             vid, pid, serial = did[did.index("[") + 1:did.rindex("]")].split("/")
@@ -104,9 +110,13 @@ def sd_editor_tab(page, cfg, made=()):
         n = 2
         while lbl in profs:  # profiles can share a name
             lbl, n = f"{lbl.rsplit(' #', 1)[0]} #{n}", n + 1
-        profs[lbl] = (folder, m)
-    labels_ = sorted(profs, key=lambda s: (not s.startswith("[connected]"), s.lower()))
+        return lbl
+    for folder, m in sd_profiles():
+        profs[called(folder, m, plugged)] = (folder, m)
+    by_name = lambda s: (not s.startswith("[connected]"), s.lower())
+    labels_ = sorted(profs, key=by_name)
     edits = {}  # page manifest path -> edited json (unsaved)
+    base = {}  # ... -> as it was read or last sent: what differs from it in the edits was changed here
     blobs = {}  # icon file -> bytes, copied with keys; written with the next send
     listeners, hooks = [], {}  # other tabs redrawn after each change; hooks["import"] opens the import tab
     st = {"pages": [], "named": [], "idx": None, "page": None, "sel": [], "back": []}
@@ -118,7 +128,8 @@ def sd_editor_tab(page, cfg, made=()):
     bar.pack(fill="x")
     prof_v, multi_v, multi_map = tk.StringVar(value=labels_[0] if labels_ else ""), tk.StringVar(), {}
     ttk.Label(bar, text="Profile").pack(side="left")
-    ttk.Combobox(bar, textvariable=prof_v, values=labels_, state="readonly", width=36).pack(side="left", padx=(6, 14))
+    prof_cb = ttk.Combobox(bar, textvariable=prof_v, values=labels_, state="readonly", width=36)
+    prof_cb.pack(side="left", padx=(6, 14))
     ttk.Label(bar, text="Jump to Multi / Random").pack(side="left")
     multi_cb = ttk.Combobox(bar, textvariable=multi_v, state="readonly", width=36)
     multi_cb.pack(side="left", padx=6)
@@ -452,11 +463,24 @@ def sd_editor_tab(page, cfg, made=()):
                 time.sleep(0.025)
         return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
 
-    def cur_page():
-        p = st["page"]
-        if p and p not in edits:
+    def fetch(p):
+        """That page's json to change (read when it's first needed)."""
+        if p not in edits:
             edits[p] = disk(p) or {}
-        return edits.get(p)
+            base[p] = copy.deepcopy(edits[p])
+        return edits[p]
+
+    def rebase(p, now):
+        """Stream Deck changed this page since it was read: that goes into what's edited here and into undo / redo, key by
+        key, so neither side's changes are lost."""
+        if p in base and now and now != base[p]:
+            for d in (edits, *(e for e, _ in hist["undo"] + hist["redo"])):
+                if p in d:
+                    d[p] = sd_merge(base[p], d[p], now)
+            base[p] = copy.deepcopy(now)
+
+    def cur_page():
+        return fetch(st["page"]) if st["page"] else edits.get(st["page"])
 
     def keys_now():  # read-only view; sd_keypad() would normalise the json and make the page look edited
         ctrl = next((c for c in (cur_page() or {}).get("Controllers") or [] if c.get("Type") == "Keypad"), {})
@@ -540,7 +564,7 @@ def sd_editor_tab(page, cfg, made=()):
 
     def pending():
         """Pages whose edits haven't reached Stream Deck yet: {page file: json}."""
-        return {p: d for p, d in edits.items() if d != disk(p)}
+        return {p: d for p, d in edits.items() if d != base.get(p) and d != disk(p)}
 
     def kp_edit():
         return sd_keypad(cur_page())
@@ -620,7 +644,7 @@ def sd_editor_tab(page, cfg, made=()):
         ptv.delete(*ptv.get_children())
         for i, (name, p) in enumerate(st["named"]):
             k, snd, miss = page_stats(p)
-            edited = p in edits and edits[p] != disk(p)
+            edited = p in edits and edits[p] != base.get(p) and edits[p] != disk(p)
             ptv.insert("", "end", iid=str(i), values=(name + (" *" if edited else ""), k, snd, miss or ""),
                        tags=(("missing",) if miss else ()) + (("edited",) if edited else ()))
         if st["idx"] is not None:
@@ -777,8 +801,7 @@ def sd_editor_tab(page, cfg, made=()):
             if p is None or p in seen:
                 continue
             seen.add(p)
-            if p not in edits:
-                edits[p] = disk(p) or {}
+            fetch(p)
             # read-only lookup: sd_keypad() would add an empty keypad to a bare page and make it look edited
             sub = next((c for c in edits[p].get("Controllers") or [] if c.get("Type") == "Keypad"), {}).get(
                 "Actions") or {}
@@ -800,9 +823,7 @@ def sd_editor_tab(page, cfg, made=()):
         if not got:
             return
         before = snap()
-        if target not in edits:
-            edits[target] = disk(target) or {}
-        sd_fill(sd_keypad(edits[target]), got[2], cols, rows, start)
+        sd_fill(sd_keypad(fetch(target)), got[2], cols, rows, start)
         commit(before, f"Added {len(files)} sound key(s) to {where}, in order")
 
     def fill_folder(pos, folder=False):
@@ -824,9 +845,7 @@ def sd_editor_tab(page, cfg, made=()):
         if not got:
             return
         before = snap()
-        if target not in edits:
-            edits[target] = disk(target) or {}
-        rest = sd_fill(sd_keypad(edits[target]), got[2], cols, rows)
+        rest = sd_fill(sd_keypad(fetch(target)), got[2], cols, rows)
         made = add_folders(sd_folders(title, rest, cols, rows, 2, folder_names()), spots) if rest else []
         st["sel"] = [pos] + made
         commit(before, f"Added {len(files)} sound(s) to folder '{title}'" + (
@@ -1126,9 +1145,7 @@ def sd_editor_tab(page, cfg, made=()):
         out = []
         for _, p in st["named"]:
             if any(a and sd_sounds(a) for a in page_keys(p).values()):
-                if p not in edits:
-                    edits[p] = disk(p) or {}
-                kp = sd_keypad(edits[p])
+                kp = sd_keypad(fetch(p))
                 out += [(kp, k) for k, a in kp.items() if a and sd_sounds(a)]
         return out
 
@@ -1172,33 +1189,31 @@ def sd_editor_tab(page, cfg, made=()):
                 if how in ("match", "tune", "check"):
                     heard = {}
                     paths = {s.get("Settings", {}).get("path", "") for s in sounds}
-                    for i, p in enumerate(sorted(p for p in paths if Path(p).is_file()), 1):
-                        status.config(text=f"Listening {i}/{len(paths)}: {Path(p).name}...")
-                        page.update()
-                        try:
-                            heard[p] = sd_listen(p)
-                        except Exception:
-                            pass
-                    rows = sd_level_rows(sounds, heard, o["tune"].get())
-                    if how == "check":
-                        names = {id(s): sd_title(kpx[k]).replace("\n", " ") or k for kpx, k in targets
-                                 for s in sd_sounds(kpx[k])}
-                        status.config(text=f"Listened to {len(heard)} file(s) on {where}.")
-                        if not ui_level_report(page, rows, names, o["tune"].get()):
-                            raise LookupError  # only looked: nothing changed
-                        how = "tune"
+                    with ui_hold(status):
+                        for i, p in enumerate(sorted(p for p in paths if Path(p).is_file()), 1):
+                            status.config(text=f"Listening {i}/{len(paths)}: {Path(p).name}...")
+                            page.update()
+                            try:
+                                heard[p] = sd_listen(p)
+                            except Exception:
+                                pass
+                    rows = sd_match_rows(sounds, heard) if how == "match" else sd_level_rows(sounds, heard, o["tune"].get())
+                    names = {id(s): sd_title(kpx[k]).replace("\n", " ") or k for kpx, k in targets
+                             for s in sd_sounds(kpx[k])}
+                    status.config(text=f"Listened to {len(heard)} file(s) on {where}.")
+                    if not ui_level_report(page, rows, names, "the quietest of them" if how == "match" else o["tune"].get()):
+                        raise LookupError  # only looked: nothing changed
                     if how == "match":
-                        levels = {p: h["level"] for p, h in heard.items() if h["level"] is not None}
-                        msg = f"Loudness matched on {sd_match_loudness(sounds, levels)} sound(s), {where}"
+                        msg = f"Loudness matched on {sd_tune(rows)[0]} sound(s), {where}"
                     else:
-                        for r in rows:
-                            if r["new"] is not None:
-                                r["s"]["Settings"]["volume"] = r["new"]
+                        _, bad = sd_tune(rows, lambda text: (status.config(text=text), page.update()))
                         n = lambda test: sum(1 for r in rows if test(r))
                         msg = (f"Tuned {n(lambda r: r['new'] is not None)} sound(s) to {o['tune'].get()}, {where}; "
                                f"{n(lambda r: r['verdict'] == 'in range')} already in range"
-                               + (f"; {k} too quiet even at full volume" if (k := n(
-                                   lambda r: r['verdict'].startswith('too quiet even'))) else "")
+                               + (f"; {k} louder cop{'y' if k == 1 else 'ies'} made" if (
+                                   k := n(lambda r: r['up'] > 0) - len(bad)) else "")
+                               + (f"; couldn't make louder: {'; '.join(bad[:3])}" if bad else "")
+                               + (f"; {k} still too quiet" if (k := n(lambda r: "dB under" in r['verdict'])) else "")
                                + (f"; {k} missing or silent" if (k := n(lambda r: r['now'] is None)) else ""))
                 else:
                     sd_set_sound(sounds, volume=o["vol"].get() if how == "set" else None,
@@ -1328,16 +1343,24 @@ def sd_editor_tab(page, cfg, made=()):
             if isinstance(res, Exception):
                 status.config(text=f"Sending failed: {res}")
                 messagebox.showerror("Send to Stream Deck", str(res))
-            else:  # edits stay as they are (now equal to the files), so undo keeps working across sends
+            else:
+                st["sends"] = st.get("sends", 0) + 1
+                # edits stay as they are (now equal to the files), so undo keeps working across sends
+                for p, now in was.items():
+                    rebase(p, now)  # (what Stream Deck changed on them meanwhile)
+                base.update({p: copy.deepcopy(out[p]) for p in todo})
                 for f in icons:
                     blobs.pop(f, None)
                 status.config(text=f"Sent {len(todo)} page(s) to Stream Deck and checked they were written; "
                                    f"Stream Deck reopened. Backup: {res}")
             refresh_lists()
             draw()
+            for f in listeners:  # (what Stream Deck changed meanwhile shows on the other tabs too)
+                f()
             if st.pop("again", False) or (auto_v.get() and pending()):
                 changed()
-        ui_background(page, lambda: sd_push({**todo, **icons}, {p.parents[2] for p in todo}), finish)
+        out, was = {**todo, **icons}, {p: copy.deepcopy(base[p]) for p in todo if p in base}
+        ui_background(page, lambda: sd_push(out, {p.parents[2] for p in todo}, was=was), finish)
 
     apply_btn.config(command=apply)
     save_btn.config(command=save)
@@ -1363,9 +1386,7 @@ def sd_editor_tab(page, cfg, made=()):
         def edit(p, new=None):
             if new is not None:
                 edits[p] = new
-            elif p not in edits:
-                edits[p] = disk(p) or {}
-            return edits[p]
+            return fetch(p)
         try:
             fn(edit)
         except Exception:
@@ -1373,6 +1394,43 @@ def sd_editor_tab(page, cfg, made=()):
             edits.update(before[0])
             raise
         commit(before, msg)
+
+    def reload(done=lambda devices: None, fresh=False):
+        """Look again at what Stream Deck has: new profiles and pages, keys changed there, decks plugged in (fresh: asked
+        of Windows now, which takes a moment). What was changed here and isn't sent yet stays. done(sd_devices)."""
+        sends = st.get("sends", 0)
+
+        def work():
+            if fresh:
+                sd_look_again()
+            on, now = sd_connected(), {}
+            for p in list(base):  # (a page that can't be read this moment stays as it was read)
+                try:
+                    now[p] = disk(p)
+                except (OSError, ValueError):
+                    pass
+            return on, sd_devices(plugged=on), sd_profiles(), now
+
+        def got(r):
+            if isinstance(r, Exception) or st.get("saving") or st.get("sends", 0) != sends:  # (written meanwhile: look again)
+                return
+            on, devices, found, now = r
+            grids.update({v[1]: v[2:] for v in devices.values()})
+            known = {f: lb for lb, (f, _) in profs.items()}
+            for f, m in found:
+                profs[known.setdefault(f, None) or called(f, m, on)] = (f, m)
+            here = {f for f, _ in found}
+            labels_[:] = sorted((lb for lb, (f, _) in profs.items() if f in here), key=by_name)
+            prof_cb.config(values=labels_)
+            for p, d in now.items():
+                rebase(p, d)
+            reload_pages()
+            refresh_lists()
+            draw()
+            done(devices)
+            for f in listeners:
+                f()
+        ui_background(page, work, got)
 
     def put_files(files):
         """Sounds picked elsewhere (From Channel Mirror...) onto the selected key: a new key, or added to it."""
@@ -1411,4 +1469,4 @@ def sd_editor_tab(page, cfg, made=()):
             "folder": lambda label: profs[label][0], "icons": icons, "page": page_json,
             "undo": lambda: restore("undo", "redo", "Undone."), "listeners": listeners, "hooks": hooks,
             "current": lambda: (prof_v.get(), st["page"]), "status": lambda: status.cget("text"),
-            "put_files": put_files}
+            "put_files": put_files, "reload": reload}

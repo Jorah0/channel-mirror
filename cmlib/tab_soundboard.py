@@ -1,31 +1,47 @@
 """The soundboard tab."""
+import copy
 import os
 from pathlib import Path
-from .mirror import clean_name
+from .mirror import clean_name, sound_name, sounds_name
 from .deck import (
     SD_AUTO,
     SD_DEFAULT_OUT,
     SD_EXE,
     SD_FADES,
-    SD_KINDS,
+    SD_FOLDER,
     SD_MODES,
     SD_OUT,
+    SD_PARENT,
+    SD_STORE,
     SD_TUNE,
     sd_devices,
     sd_free,
     sd_install,
+    sd_convert,
     sd_key,
+    sd_keypad,
+    sd_kind,
     sd_layout,
     sd_level_rows,
     sd_listen,
+    sd_missing,
+    sd_move,
+    sd_name,
+    sd_order,
     sd_out,
     sd_out_name,
     sd_output_choices,
+    sd_play,
     sd_profile,
     sd_push,
+    sd_put,
     sd_running,
-    sd_set_levels,
+    sd_sounds,
+    sd_stored,
+    sd_title,
+    sd_tune,
 )
+from .dialogs import ui_deck_sub, ui_key_dialog
 from .ui import (
     DeckGrid,
     Tip,
@@ -33,6 +49,7 @@ from .ui import (
     sd_levels_text,
     ui_background,
     ui_cell_edit,
+    ui_hold,
     ui_keys,
     ui_level_report,
     ui_menu,
@@ -44,38 +61,62 @@ from .ui import (
 )
 
 
-def streamdeck_tab(page, cfg, made):
-    """The Stream Deck sub-app. made = files the Channel Mirror tab wrote this session. Returns a save() for cfg."""
+def streamdeck_tab(page, cfg, made, deck=None):
+    """The Stream Deck sub-app: sounds onto the keys of a page that's in Stream Deck (deck = the editor's shared API: one set
+    of changes, one undo), or onto a new profile's. made = files the Channel Mirror tab wrote this session. Returns a save()
+    for cfg."""
     import tkinter as tk
     from tkinter import messagebox, ttk
 
     sc = cfg.setdefault("streamdeck", {})
     sounds, keys = [], {}  # keys: 'col,row' (from 1) -> {"kind", "title"}
     cur = tk.StringVar(value="1,1")  # the deck key being edited
-    st = {"lay": {}}
+    # lay: what's to be put on the keys; live, real: the page in Stream Deck it goes on, and its keys (None: a new profile)
+    st = {"lay": {}, "live": None, "real": {}, "loading": False, "auto": []}
     one = lambda p0: "{},{}".format(*(int(x) + 1 for x in p0.split(",")))  # grid pos (from 0) -> key (from 1)
+    zero = lambda pos: "{},{}".format(*(int(x) - 1 for x in pos.split(",")))
+    NEW = "A new profile"
 
     # toolbar
     bar = ttk.Frame(page, padding=(10, 10, 10, 4))
     bar.pack(fill="x")
     devices = sd_devices() or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)}
+    by_id = lambda i: next((x for x, d in devices.items() if i and d[1] == i), None)  # (its label changes when it's unplugged)
+    was_dev = by_id(sc.get("device_id")) or (sc.get("device") if sc.get("device") in devices else None)
     k = {"profile": tk.StringVar(value=sc.get("profile", "Soundboard")),
-         "device": tk.StringVar(value=sc.get("device") if sc.get("device") in devices else next(iter(devices))),
+         "device": tk.StringVar(value=was_dev or next(iter(devices))),
          "cols": tk.IntVar(value=sc.get("cols", 5)), "rows": tk.IntVar(value=sc.get("rows", 3))}
     adders = ttk.Frame(bar)
     adders.pack(side="left")
+    for text, cmd in (("Undo", lambda: deck and deck["undo"]()), ("Refresh", lambda: look(True))):
+        ttk.Button(bar, text=text, style="Tool.TButton", command=cmd).pack(side="right", padx=(6, 0))
     bar2 = ttk.Frame(page, padding=(10, 0, 10, 4))  # the deck on its own row, so it stays on screen
     bar2.pack(fill="x")
     ttk.Label(bar2, text="Device").pack(side="left")
-    ttk.Combobox(bar2, textvariable=k["device"], values=tuple(devices), state="readonly", width=36).pack(
-        side="left", padx=6)
-    ttk.Label(bar2, text="Columns").pack(side="left", padx=(8, 0))
-    ttk.Spinbox(bar2, textvariable=k["cols"], from_=1, to=16, width=3).pack(side="left", padx=4)
-    ttk.Label(bar2, text="Rows").pack(side="left")
-    ttk.Spinbox(bar2, textvariable=k["rows"], from_=1, to=16, width=3).pack(side="left", padx=4)
-    ttk.Label(bar2, text="Profile name").pack(side="left", padx=(12, 0))
-    ttk.Entry(bar2, textvariable=k["profile"], width=18).pack(side="left", padx=6)
+    dev_cb = ttk.Combobox(bar2, textvariable=k["device"], values=tuple(devices), state="readonly", width=30)
+    dev_cb.pack(side="left", padx=6)
+    onto, on_page = tk.StringVar(value=NEW), tk.StringVar()
+    ttk.Label(bar2, text="Put them on").pack(side="left", padx=(6, 0))
+    onto_cb = ttk.Combobox(bar2, textvariable=onto, state="readonly", width=34, postcommand=lambda: onto_cb.config(values=profiles()))
+    onto_cb.pack(side="left", padx=6)
+    # for a page that's there: which one; for a new profile: its size and name
+    on_there, for_new = ttk.Frame(bar2), ttk.Frame(page, padding=(10, 0, 10, 4))
+    ttk.Label(on_there, text="Page").pack(side="left", padx=(6, 0))
+    page_cb = ttk.Combobox(on_there, textvariable=on_page, state="readonly", width=18, postcommand=lambda: page_cb.config(values=names()))
+    page_cb.pack(side="left", padx=6)
+    for text, w in (("Columns", ttk.Spinbox(for_new, textvariable=k["cols"], from_=1, to=16, width=3)),
+                    ("Rows", ttk.Spinbox(for_new, textvariable=k["rows"], from_=1, to=16, width=3)),
+                    ("Profile name", ttk.Entry(for_new, textvariable=k["profile"], width=18))):
+        ttk.Label(for_new, text=text).pack(side="left")
+        w.pack(side="left", padx=(4, 12))
+    Tip(onto_cb, "A profile that's in Stream Deck: its keys show here, and the sounds go on them (what's there stays). Or a "
+                 "new profile with only these sounds.")
 
+    # the foot first: what's above it gives way in a low window, never Send or the settings
+    runbar = ttk.Frame(page, padding=(10, 2, 10, 10))
+    runbar.pack(side="bottom", fill="x")
+    ed = ttk.LabelFrame(page, text="Sound settings  (for the selected sounds; new sounds start with these)")
+    ed.pack(side="bottom", fill="x", padx=10, pady=(0, 6))
     panes = ttk.PanedWindow(page, orient="horizontal")
     panes.pack(fill="both", expand=True, padx=10, pady=6)
     box = ttk.LabelFrame(panes, text="Sounds")
@@ -100,7 +141,6 @@ def streamdeck_tab(page, cfg, made):
     tools.pack(fill="x", pady=(8, 0))
     lvl = ttk.Frame(box)  # levels: listen to the files and set their volumes for my OBS levels
     lvl.pack(fill="x", pady=(6, 0))
-    sd_set_levels(cfg.get("obs_levels"))
     tune_v = tk.StringVar(value=sc.get("tune") if sc.get("tune") in SD_TUNE else SD_AUTO)
     auto_tune = tk.BooleanVar(value=sc.get("auto_tune", False))
     ttk.Label(box, text="Drag sounds onto a key to map them  -  Ctrl/Shift+click several rows, then double-click a "
@@ -108,30 +148,45 @@ def streamdeck_tab(page, cfg, made):
                                                                                          pady=(6, 0))
 
     # deck
-    kgrid = DeckGrid(deckf, lambda p: tile(p), on_click=lambda p, e: pick_key(one(p)),
-                     on_double=lambda p, e: (pick_key(one(p)), title_entry.focus_set()),
+    gridf = ttk.Frame(deckf)  # as tall as there's room for: the keys get smaller in a low window, the rest stays
+    gridf.pack_propagate(False)
+    kgrid = DeckGrid(gridf, lambda p: tile(p), on_click=lambda p, e: pick_key(one(p)),
+                     on_double=lambda p, e: open_key(one(p)),
                      on_menu=lambda p, e: key_menu(one(p), e), on_drop=lambda a, b: swap_keys(one(a), one(b)),
                      tip=lambda p: tip_for(one(p)))
-    kgrid.frame.pack(pady=(4, 8))
+    kgrid.frame.pack()
+    kgrid.frame.bind("<Configure>", lambda e: gridf.config(width=kgrid.frame.winfo_reqwidth()))
+    gridf.bind("<Configure>", lambda e: kgrid.fit(deck_size()[1], e.height) and draw())
+    ttk.Label(deckf, text="Click a key to select it  -  drag keys to swap them  -  right-click for more",
+              style="Hint.TLabel").pack(side="bottom", anchor="w", pady=(6, 0))
     ke = ttk.LabelFrame(deckf, text="Selected key")
-    ke.pack(fill="x")
+    ke.pack(side="bottom", fill="x")
+    gridf.pack(fill="both", expand=True, pady=(4, 8))
     kind_v, title_v = tk.StringVar(value="Single sound"), tk.StringVar()
     r = ttk.Frame(ke)
     r.pack(fill="x")
     ttk.Label(r, textvariable=cur, font=("Segoe UI", 12, "bold"), width=5).pack(side="left")
     ttk.Label(r, text="Action").pack(side="left")
-    ttk.Combobox(r, textvariable=kind_v, values=tuple(SD_KINDS), state="readonly", width=14).pack(side="left", padx=6)
+    ttk.Combobox(r, textvariable=kind_v, values=SD_STORE, state="readonly", width=14).pack(side="left", padx=6)
     ttk.Label(r, text="Key name").pack(side="left", padx=(8, 0))
     title_entry = ttk.Entry(r, textvariable=title_v, width=16)
     title_entry.pack(side="left", padx=6)
     kbtns = ttk.Frame(ke)
     kbtns.pack(fill="x", pady=(8, 0))
-    ttk.Label(deckf, text="Click a key to select it  -  drag keys to swap them  -  right-click for more",
-              style="Hint.TLabel").pack(anchor="w", pady=(6, 0))
+    many = ttk.Frame(ke)  # many sounds at once: so many to a key, from the selected key on
+    many.pack(fill="x", pady=(4, 0))
+    per, set_kind_v = tk.IntVar(value=sc.get("per", 3)), tk.StringVar(value=sc.get("set_kind") if sc.get("set_kind") in SD_STORE
+                                                                     else "Random Action")
+    ttk.Label(many, text="In sets of").pack(side="left")
+    ttk.Spinbox(many, textvariable=per, from_=1, to=500, width=4).pack(side="left", padx=4)
+    ttk.Label(many, text="as").pack(side="left")
+    ttk.Combobox(many, textvariable=set_kind_v, values=SD_STORE, state="readonly", width=14).pack(side="left", padx=4)
+    b = ttk.Button(many, text="Assign in sets", style="Tool.TButton", command=lambda: assign_sets())
+    b.pack(side="left")
+    Tip(b, "The selected sounds (or all that have no key yet), in list order: so many to each key, on the free keys from the "
+           "selected key on. What doesn't fit stays in the list for another page.")
 
     # per-sound settings
-    ed = ttk.LabelFrame(page, text="Sound settings  (for the selected sounds; new sounds start with these)")
-    ed.pack(fill="x", padx=10, pady=(0, 6))
     v = {"title": tk.StringVar(), "mode": tk.StringVar(value=sc.get("mode", SD_MODES[0])),
          "fade": tk.StringVar(value=sc.get("fade", SD_FADES[0])), "fade_len": tk.StringVar(value=sc.get("fade_len", "1")),
          "volume": tk.IntVar(value=sc.get("volume", 100)), "output": tk.StringVar(value=sc.get("output", ""))}
@@ -145,12 +200,28 @@ def streamdeck_tab(page, cfg, made):
     apply_btn = ttk.Button(er, text="Apply to selected")
     apply_btn.pack(side="right", anchor="s")
 
-    runbar = ttk.Frame(page, padding=(10, 2, 10, 10))
-    runbar.pack(fill="x")
     status = ttk.Label(runbar, style="Status.TLabel", anchor="w",
                        text="Add sounds, map them to keys, then Send to Stream Deck.")
 
+    def profiles():
+        return [NEW] + ([x for x in deck["profiles"]() if deck["device"](x) == devices[k["device"].get()][1]] if deck else [])
+
+    def names():
+        return [n for n, _ in deck["pages"](onto.get())] if onto.get() != NEW else []
+
+    def live():
+        """(profile, page file) the sounds go on; None = a new profile."""
+        pf = dict(deck["pages"](onto.get())).get(on_page.get()) if onto.get() in profiles()[1:] else None
+        return (onto.get(), pf) if pf else None
+
     def deck_size():
+        w = st["live"]
+        if w:
+            c, r_ = deck["grid"](w[0])
+            for p0 in st["real"]:
+                x, y = map(int, p0.split(","))
+                c, r_ = max(c, x + 1), max(r_, y + 1)
+            return c, r_
         try:
             return max(1, int(k["cols"].get())), max(1, int(k["rows"].get()))
         except (tk.TclError, ValueError):
@@ -160,7 +231,7 @@ def streamdeck_tab(page, cfg, made):
         sel = keep if keep is not None else tree.selection()
         tree.delete(*tree.get_children())
         for i, s in enumerate(sounds):
-            tree.insert("", "end", iid=str(i), values=(s["title"], s["key"] or "auto", s["mode"],
+            tree.insert("", "end", iid=str(i), values=(s["title"], s["key"] or ("-" if live() else "auto"), s["mode"],
                         s["fade"] + (f" {s['fade_len']}s" if s["fade"] != SD_FADES[0] else ""),
                         s["volume"], sd_out_name(sd_out(s["output"])), s["path"]))
         tree.selection_set([i for i in sel if tree.exists(i)])
@@ -177,9 +248,17 @@ def streamdeck_tab(page, cfg, made):
         return {"title": ftitle.get().strip()[:20] or "Sounds", "per": n}
 
     def draw():
+        w = st["live"] = live()
+        st["real"] = {p: a for p, a in deck["keys"](w[1]).items() if a} if w else {}
         c_n, r_n = deck_size()
+        if st.get("shown") != bool(w):  # a new profile's own rows only when there's one
+            st["shown"] = bool(w)
+            (for_new.pack_forget if w else on_there.pack_forget)()
+            fold.pack_forget() if w else fold.pack(fill="x", pady=(6, 0), before=lvl)
+            on_there.pack(side="left") if w else for_new.pack(fill="x", after=bar2)
+            direct_cb.pack_forget() if w else direct_cb.pack(side="left", padx=12, before=status)
         status_note = ""
-        f = folders_opt()
+        f = None if w else folders_opt()
         if f:  # preview: the folder keys, filled in order
             per_ = max(1, min(f["per"], c_n * r_n - 1))
             sizes = [min(per_, len(sounds) - i) for i in range(0, len(sounds), per_)]
@@ -190,10 +269,11 @@ def streamdeck_tab(page, cfg, made):
                 status_note = (f"{len(sounds)} sounds need {len(sizes)} folders but the page has {c_n * r_n} keys - "
                                "put more sounds in each folder")
         else:
-            try:
-                st["lay"] = {f"{c + 1},{r + 1}": x for (c, r), x in sd_layout(sounds, keys, c_n, r_n).items()}
-            except ValueError as e:
-                st["lay"], status_note = {}, str(e)  # mid-edit conflict; shown, and Send reports it too
+            notes = []  # mid-edit conflicts: shown (the rest is drawn all the same), and Send reports them too
+            st["lay"] = {f"{c + 1},{r + 1}": x for (c, r), x in sd_layout(
+                [s for s in sounds if s["key"]] if w else sounds, keys, c_n, r_n, notes).items()}
+            status_note = "; ".join(notes[:2])
+        kgrid.fit(r_n, max(gridf.winfo_height(), 1) if gridf.winfo_ismapped() else 9999)
         kgrid.draw(c_n, r_n)
         if status_note:
             status.config(text=status_note)
@@ -201,7 +281,13 @@ def streamdeck_tab(page, cfg, made):
     def tile(p0):
         pos = one(p0)
         kind, title, group = st["lay"].get(pos, ("", "", []))
-        if kind == "Folder":
+        a = st["real"].get(p0)
+        if a:  # a key that's there, and what will be added to it
+            return (f"{sd_name(a)[:22 if kgrid.lines > 2 else 12]}\n" + (f"+{len(group)} to add" if group else sd_kind(a)[:16]),
+                    *((UI["accent"], UI["on_accent"]) if pos == cur.get() else
+                      (UI["auto"] if group else UI["missing"] if sd_missing(a) else UI["sound"] if sd_stored(a) else
+                       UI["other"], UI["text"])))
+        if kind == "Folder" and None in group:  # (one key per sound, in folders: they fill the page)
             return f"{title[:22]}\nFolder x{len(group)}", UI["sound"], UI["text"]
         auto = bool(group) and not group[0]["key"]
         if pos == cur.get():
@@ -215,7 +301,13 @@ def streamdeck_tab(page, cfg, made):
 
     def tip_for(pos):
         kind, title, group = st["lay"].get(pos, ("", "", []))
-        if kind == "Folder":
+        a = st["real"].get(zero(pos))
+        if a:
+            return "\n".join([f"Key {pos}: {sd_name(a) or '(no name)'} - {sd_kind(a)}"] + [
+                f"  - {Path((s.get('Settings') or {}).get('path', '')).name}" for s in sd_sounds(a)[:10]] + [
+                f"  + {Path(s['path']).name} (to add)" for s in group[:10]] + [
+                "Double-click to open it" if a.get("UUID") in (SD_FOLDER, SD_PARENT) else "Double-click to edit it"])
+        if kind == "Folder" and None in group:
             return f"Key {pos}: folder '{title}' with {len(group)} sound(s), one key each, in list order."
         if not group:
             return f"Key {pos} is free.\nDrag sounds here, or right-click to add a folder or files."
@@ -225,27 +317,145 @@ def streamdeck_tab(page, cfg, made):
 
     def pick_key(pos):
         cur.set(pos)
-        kc = keys.get(pos, {})
-        kind_v.set(kc.get("kind", "Single sound"))
-        title_v.set(kc.get("title", ""))
-        tree.selection_set([str(i) for i, s in enumerate(sounds) if s["key"] == pos])
+        a, kc = st["real"].get(zero(pos)), keys.get(pos, {})
+        st["loading"] = True
+        kind_v.set((sd_stored(a) or sd_kind(a)) if a else kc.get("kind", "Single sound"))
+        title_v.set(sd_title(a) if a else kc.get("title", ""))
+        st["loading"] = False
+        sel = list(tree.selection())
+        if not sel or sel == st["auto"]:  # the key's own sounds - unless others were picked, to go on this key
+            st["auto"] = [str(i) for i, s in enumerate(sounds) if s["key"] == pos]
+            tree.selection_set(st["auto"])
         draw()
 
     def key_changed(*_):
+        if st["loading"] or st["real"].get(zero(cur.get())):  # (a key that's there: Change key does it)
+            return
+        n = sum(s["key"] == cur.get() for s in sounds)
+        if kind_v.get() == "Single sound" and n > 1:
+            st["loading"] = True
+            kind_v.set(keys.get(cur.get(), {}).get("kind", "Random Action"))
+            st["loading"] = False
+            return status.config(text=f"Key {cur.get()} has {n} sounds: a Multi Action, Random Action or Folder holds several.")
         keys[cur.get()] = {"kind": kind_v.get(), "title": title_v.get().strip()}
         draw()
 
+    def change(fn, msg):
+        """A change to the page in Stream Deck, right away (one undo): fn(its keys, edit). Said when it can't be."""
+        w = live()
+        try:
+            deck["change"](lambda edit: fn(sd_keypad(edit(w[1])), edit), msg)
+        except ValueError as e:
+            pick_key(cur.get())
+            return status.config(text=f"Not changed: {e}")
+        pick_key(cur.get())
+        status.config(text=f"{msg}. Undo is above; it goes to Stream Deck with the next Send (or by itself, if the editor "
+                           "sends changes automatically).")
+
+    def new_pages(edit, lb, made):
+        for pid, pg in made:
+            edit(deck["folder"](lb) / "Profiles" / pid.upper() / "manifest.json", pg)
+
+    def inside(edit, lb, a):
+        p = ui_deck_sub(deck, lb, a)
+        return sd_keypad(edit(p)) if p else None
+
+    def change_key():
+        pos, w = cur.get(), live()
+        a = st["real"].get(zero(pos))
+        if not a:
+            return status.config(text="That changes a key that's in Stream Deck: pick one first (its Action and Key name).")
+        kind, title = kind_v.get(), title_v.get()
+
+        def fn(kp, edit):
+            if kind != (sd_stored(a) or sd_kind(a)):
+                new_pages(edit, w[0], sd_convert(kp, zero(pos), kind, *deck_size(), inside(edit, w[0], a)))
+            if title != sd_title(a):
+                for x in kp[zero(pos)].get("States") or [kp[zero(pos)].setdefault("States", [{}])[0]]:
+                    x["Title"] = title
+        change(fn, f"Key {pos} changed")
+
+    def edit_key():
+        a = st["real"].get(zero(cur.get()))
+        new = ui_key_dialog(page, a) if a else None
+        if new is not None and new != a:
+            change(lambda kp, edit: kp.update({zero(cur.get()): new}), f"Key {cur.get()} edited")
+
+    def open_key(pos):
+        """Double-click: a folder is opened (or left), a key that's there edited, else its name typed."""
+        pick_key(pos)
+        a, w = st["real"].get(zero(pos)), st["live"]
+        if a and a.get("UUID") in (SD_FOLDER, SD_PARENT):
+            at = deck["pages"](w[0])
+            to = ui_deck_sub(deck, w[0], a) if a["UUID"] == SD_FOLDER else next(
+                (p for _, p in at if any(ui_deck_sub(deck, w[0], x) == w[1] for x in deck["keys"](p).values()
+                                         if x and x.get("UUID") == SD_FOLDER)), None)
+            if to:
+                on_page.set(next(n for n, p in at if p == to))
+        elif a:
+            edit_key()
+        else:
+            title_entry.focus_set()
+
+    def takes(pos):
+        a = st["real"].get(zero(pos))
+        return not a or sd_stored(a) is not None
+
+    def assign_sets():
+        """The selected sounds (or all with no key yet): so many to each of the free keys from the selected key on."""
+        idx = picked() or [i for i, s in enumerate(sounds) if not s["key"]]
+        kind = set_kind_v.get()
+        try:
+            n = 1 if kind == "Single sound" else max(1, int(per.get()))
+        except (tk.TclError, ValueError):
+            n = 1
+        c_n, r_n = deck_size()
+        if not idx:
+            return status.config(text="Add sounds first, or pick the ones to assign.")
+        if kind == "Folder" and n > c_n * r_n - 1:
+            return status.config(text=f"A folder on this deck holds up to {c_n * r_n - 1} sounds.")
+        used = {s["key"] for i, s in enumerate(sounds) if s["key"] and i not in idx} | {one(p) for p in st["real"]}
+        spots = [one(p) for p in sd_free({}, c_n, r_n) if one(p) not in used and sd_order(p) >= sd_order(zero(cur.get()))]
+        sets = [idx[i:i + n] for i in range(0, len(idx), n)]
+        if not spots:
+            return status.config(text="There's no free key from there on. Pick another key or page - or click a folder, randomizer "
+                                      "or sound key and press Picked sounds here.")
+        for i in idx:
+            sounds[i]["key"] = ""
+        for group, pos in zip(sets, spots):
+            for i in group:
+                sounds[i]["key"] = pos
+            keys[pos] = {"kind": kind, "title": ""}  # (named after its sounds)
+        rest = [str(i) for g in sets[len(spots):] for i in g]
+        st["auto"] = []
+        show(rest or [str(i) for i in idx])
+        status.config(text=f"{len(idx) - len(rest)} sound(s) on {min(len(sets), len(spots))} key(s)." + (
+            f" {len(rest)} sound(s) didn't fit from there and are still picked: Send, then pick another key or page and "
+            "Assign in sets again." if rest else ""))
+
     def assign(idx, pos):
         """Put sounds (list indexes) on a key; several on one key make it a Random Action unless set otherwise."""
+        if not takes(pos):
+            return status.config(text="That key does something else - pick a folder, a randomizer, a Multi Action, a sound key "
+                                      "or an empty key.")
         for i in idx:
             sounds[i]["key"] = pos
-        if sum(s["key"] == pos for s in sounds) > 1 and keys.get(pos, {}).get("kind", "Single sound") == "Single sound":
+        st["auto"] = [str(i) for i in idx]
+        if not st["real"].get(zero(pos)) and sum(s["key"] == pos for s in sounds) > 1 and keys.get(pos, {}).get("kind", "Single sound") == "Single sound":
             keys[pos] = {"kind": "Random Action", "title": keys.get(pos, {}).get("title", "")}
         pick_key(pos)
         show([str(i) for i in idx])
         status.config(text=f"{len(idx)} sound(s) mapped to key {pos}.")
 
     def swap_keys(a, b):
+        if st["live"] and st["real"].get(zero(a)):  # a key that's there: moved right away, with what's to be added to it
+            for s in sounds:
+                s["key"] = b if s["key"] == a else a if s["key"] == b else s["key"]
+            keys[a], keys[b] = keys.get(b, {}), keys.get(a, {})
+            change(lambda kp, edit: sd_move(kp, zero(a), zero(b)), f"Key {a} moved to {b} (anything there swapped places)")
+            return
+        if st["live"]:  # sounds still to be put there: to the other key
+            return assign([i for i, s in enumerate(sounds) if s["key"] == a], b)
         if folders_opt():
             return status.config(text="With 'one key per sound, in folders' on, the folders fill the page in order; "
                                       "reorder the sounds in the list instead.")
@@ -267,25 +477,28 @@ def streamdeck_tab(page, cfg, made):
     def level_rows(ss):
         """Listen to these sounds and work out their volumes for my OBS levels (sd_level_rows on stand-ins)."""
         heard, paths = {}, sorted({str(s["path"]) for s in ss if Path(s["path"]).is_file()})
-        for i, p in enumerate(paths, 1):
-            status.config(text=f"Listening {i}/{len(paths)}: {Path(p).name}...")
-            page.update()
-            try:
-                heard[p] = sd_listen(p)
-            except Exception:
-                pass
+        with ui_hold(status):
+            for i, p in enumerate(paths, 1):
+                status.config(text=f"Listening {i}/{len(paths)}: {Path(p).name}...")
+                page.update()
+                try:
+                    heard[p] = sd_listen(p)
+                except Exception:
+                    pass
         stand = [{"Settings": {"path": str(s["path"]), "volume": int(s["volume"])}} for s in ss]
         return sd_level_rows(stand, heard, tune_v.get()), stand
 
     def tune(ss, rows):
+        _, bad = sd_tune(rows, lambda text: (status.config(text=text), page.update()))
         for s, r in zip(ss, rows):
             if r["new"] is not None:
-                s["volume"] = r["new"]
+                s.update(volume=r["new"], path=Path(r["s"]["Settings"]["path"]))
         n = lambda test: sum(1 for r in rows if test(r))
         return (f"tuned {n(lambda r: r['new'] is not None)} to {tune_v.get()} ({sd_levels_text()}); "
                 f"{n(lambda r: r['verdict'] == 'in range')} already in range"
-                + (f"; {k} too quiet even at full volume" if (k := n(lambda r: r['verdict'].startswith('too quiet even')))
-                   else "") + (f"; {k} silent or unreadable" if (k := n(lambda r: r['now'] is None)) else ""))
+                + (f"; {k} louder cop{'y' if k == 1 else 'ies'} made" if (k := n(lambda r: r['up'] > 0) - len(bad)) else "")
+                + (f"; couldn't make louder: {'; '.join(bad[:3])}" if bad else "")
+                + (f"; {k} still too quiet" if (k := n(lambda r: "dB under" in r['verdict'])) else "") + (f"; {k} silent or unreadable" if (k := n(lambda r: r['now'] is None)) else ""))
 
     def check_levels():
         ss = [sounds[i] for i in picked()] or sounds
@@ -305,7 +518,7 @@ def streamdeck_tab(page, cfg, made):
                 have[str(p)]["key"] = key or have[str(p)]["key"]
                 mine.append(have[str(p)])
             elif p.is_file():
-                new.append({"path": p, "title": clean_name(p.stem), "key": key, **{n: v[n].get() for n in
+                new.append({"path": p, "title": sound_name(p), "key": key, **{n: v[n].get() for n in
                             ("mode", "fade", "fade_len", "volume", "output")}})  # new sounds take the editor's settings
                 mine.append(new[-1])
         if key:  # a key holds its sounds in the order given (a folder's name order), also ones already in the list
@@ -315,9 +528,12 @@ def streamdeck_tab(page, cfg, made):
             sounds.extend(new)
         show()
         msg = f"Added {len(new)} sound(s)" + (f" to key {key}" if key else "")
-        if new and auto_tune.get():
-            msg += "; " + tune(new, level_rows(new)[0])
-            show()
+        if new and auto_tune.get():  # shown, verified and playable first, like Check levels
+            rows, stand = level_rows(new)
+            if any(r["new"] is not None for r in rows):
+                msg += "; " + (tune(new, rows) if ui_level_report(page, rows, {
+                    id(x): s["title"] for x, s in zip(stand, new)}, tune_v.get()) else "their levels weren't changed")
+                show()
         status.config(text=msg + ".")
         return len(new)
 
@@ -331,24 +547,35 @@ def streamdeck_tab(page, cfg, made):
         if not files:
             return
         pick_key(pos)
+        if not takes(pos):
+            return assign([], pos)
         add(files, pos)
+        if st["real"].get(zero(pos)):
+            return pick_key(pos)
         if len(files) > 1 and kind_v.get() == "Single sound":
             kind_v.set("Random Action")
         if not title_v.get().strip():
-            title_v.set(clean_name(Path(files[0]).parent.name))
+            title_v.set(sounds_name(files) or clean_name(Path(files[0]).parent.name))
         status.config(text=f"Key {pos}: {len(files)} sound(s) from {Path(files[0]).parent}")
 
     def files_to_key(pos=None):
         pos = pos or cur.get()
         pick_key(pos)
         files = ui_pick_sounds(page, f"Sounds for key {pos}")
+        if files and not takes(pos):
+            return assign([], pos)
         if files:
             add(files, pos)
-            if len(files) > 1 and kind_v.get() == "Single sound":
+            if not st["real"].get(zero(pos)) and len(files) > 1 and kind_v.get() == "Single sound":
                 kind_v.set("Random Action")
 
     def clear_key(pos=None):
         pos = pos or cur.get()
+        a = st["real"].get(zero(pos))
+        if a and not any(s["key"] == pos for s in sounds):  # (else only what was to be added to it)
+            if messagebox.askyesno("Delete key", f"Delete key {pos} ('{sd_name(a) or sd_kind(a)}') from this page?"):
+                change(lambda kp, edit: kp.pop(zero(pos), None), f"Key {pos} deleted")
+            return
         for s in sounds:
             if s["key"] == pos:
                 s["key"] = ""
@@ -359,6 +586,8 @@ def streamdeck_tab(page, cfg, made):
     def set_kind(pos, kind):
         pick_key(pos)
         kind_v.set(kind)
+        if st["real"].get(zero(pos)):
+            change_key()
 
     def key_menu(pos, e):
         pick_key(pos)
@@ -367,7 +596,8 @@ def streamdeck_tab(page, cfg, made):
                                  ("Add files to this key...", lambda: files_to_key(pos)),
                                  (f"Put the {len(sel)} selected sound(s) here", (lambda: assign(sel, pos)) if sel
                                   else None), None,
-                                 *[(f"Make it: {kd}", lambda kd=kd: set_kind(pos, kd)) for kd in SD_KINDS], None,
+                                 *[(f"Make it: {kd}", lambda kd=kd: set_kind(pos, kd)) for kd in SD_STORE], None,
+                                 *([("Edit key...", edit_key)] if st["real"].get(zero(pos)) else []),
                                  ("Clear this key", lambda: clear_key(pos))])
 
     def picked():
@@ -478,10 +708,50 @@ def streamdeck_tab(page, cfg, made):
 
     def on_device(*_):
         _, _, c, r_ = devices[k["device"].get()]
+        was = onto.get()
         k["cols"].set(c), k["rows"].set(r_)
+        if was not in profiles():  # another deck: its own profiles
+            onto.set((profiles()[1:] or [NEW])[0])
+
+    def on_onto(*_):
+        if on_page.get() not in names():
+            on_page.set((names() or [""])[0])
+        show_page()
+
+    def show_page(*_):
+        st["live"] = live()
+        st["real"] = {p: a for p, a in deck["keys"](st["live"][1]).items() if a} if st["live"] else {}
+        show()
+        pick_key(cur.get())
+
+    def look(fresh=False):
+        """What's in Stream Deck now (and plugged in): its profiles, pages and keys."""
+        if not deck:
+            return
+
+        def got(found):
+            i, at = devices[k["device"].get()][1], deck["folder"](onto.get()) if onto.get() != NEW else None
+            devices.clear()
+            devices.update(found or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)})
+            dev_cb.config(values=tuple(devices))
+            if k["device"].get() not in devices:
+                k["device"].set(by_id(i) or next(iter(devices)))
+            if at and not any(deck["folder"](x) == at for x in profiles()[1:]):
+                onto.set((profiles()[1:] or [NEW])[0])
+            if on_page.get() not in names():
+                on_page.set((names() or [""])[0])
+            show_page()
+        deck["reload"](got, fresh)
 
     def save():
         sc.update({n: x.get() for n, x in k.items()})
+        w = live()
+        sc.update(device_id=devices[k["device"].get()][1], onto=deck["folder"](w[0]).name if w else "", page=on_page.get(),
+                  set_kind=set_kind_v.get())
+        try:
+            sc["per"] = int(per.get())
+        except (tk.TclError, ValueError):
+            pass
         sc.update({n: v[n].get() for n in ("mode", "fade", "fade_len", "volume", "output")}, direct=direct.get(),
                   tune=tune_v.get(), auto_tune=auto_tune.get(), folders=fold_on.get(), folder_title=ftitle.get(),
                   folder_play=fplay.get())
@@ -519,7 +789,55 @@ def streamdeck_tab(page, cfg, made):
         model, dev_id, _, _ = devices[k["device"].get()]
         push(sd_install(name, (model, dev_id, *deck_size()), items, {}, folders=folders_opt()), name, len(items))
 
+    def send_live(w):
+        """The sounds that have a key, onto the page that's in Stream Deck: one change (one undo), sent at once."""
+        todo = [s for s in sounds if s["key"]]
+        if not todo:
+            return messagebox.showinfo("Nothing to send", "Put sounds on keys first: pick them in the list and drag them onto a "
+                                       "key (or Picked sounds here), or Assign in sets.")
+        missing = [str(s["path"]) for s in todo if not Path(s["path"]).is_file()]
+        if missing:
+            return messagebox.showerror("Missing files", "These sounds no longer exist:\n" + "\n".join(missing[:20]))
+        lb, size, got = w[0], deck_size(), []
+        play = lambda s: sd_play(Path(s["path"]).resolve(), s["title"], s["mode"], s["fade"], s["fade_len"], s["volume"], s["output"])
+        try:
+            lay = sd_layout(todo, keys, *size)
+        except ValueError as e:
+            return messagebox.showerror("Mapping", str(e))
+        look = {}
+
+        def try_edit(p, pg=None):
+            return look.setdefault(p, copy.deepcopy(deck["page"](p)) if pg is None else pg)
+        try:
+            if not sd_put(sd_keypad(try_edit(w[1])), lay, play, *size, lambda a: inside(try_edit, lb, a))[0]:
+                return status.config(text="They're all on those keys already, so nothing was sent.")
+        except ValueError as e:
+            return messagebox.showerror("Mapping", str(e))
+        if sd_running() and not messagebox.askyesno(
+                "Close Stream Deck", "Stream Deck must close for a moment to take the keys (it rewrites its profiles when it "
+                "exits).\nClose it now and reopen it after?"):
+            return
+
+        def fn(edit):
+            n, made = sd_put(sd_keypad(edit(w[1])), lay, play, *size, lambda a: inside(edit, lb, a))
+            new_pages(edit, lb, made)
+            got.append(n)
+        try:
+            deck["change"](fn, f"{len(todo)} sound(s) put on {on_page.get()}")
+        except ValueError as e:
+            return messagebox.showerror("Mapping", str(e))
+        for s in todo:
+            keys.pop(s["key"], None)
+            s["key"] = ""
+        st["auto"] = []
+        show()
+        pick_key(cur.get())
+        deck["save"](auto=True)
+        status.config(text=f"{got[0]} sound(s) put on {on_page.get()} of {lb}. Stream Deck closes and reopens for a few seconds.")
+
     def send():
+        if live():
+            return send_live(live())
         if not sounds:
             return messagebox.showinfo("Nothing to send", "Add some sounds first.")
         missing = [str(s["path"]) for s in sounds if not Path(s["path"]).is_file()]
@@ -594,7 +912,6 @@ def streamdeck_tab(page, cfg, made):
             status.config(text=f"Scaled the volume of {len(ss)} sound(s) by {pct}%.")
     # one key per sound, in folders (instead of the key mapping)
     fold = ttk.Frame(box)
-    fold.pack(fill="x", pady=(6, 0), before=lvl)
     fold_on = tk.BooleanVar(value=sc.get("folders", False))
     fper = tk.IntVar(value=sc.get("folder_per", 11))
     ftitle = tk.StringVar(value=sc.get("folder_title", "Sounds"))
@@ -602,29 +919,34 @@ def streamdeck_tab(page, cfg, made):
     ttk.Checkbutton(fold, text="One key per sound, in folders of", variable=fold_on).pack(side="left")
     ttk.Spinbox(fold, textvariable=fper, from_=1, to=99, width=4).pack(side="left", padx=4)
     ttk.Label(fold, text="named").pack(side="left")
-    ttk.Entry(fold, textvariable=ftitle, width=14).pack(side="left", padx=4)
-    for text, m in (("Play once", "Play / Stop"), ("Loop", "Loop / Stop"), ("As set per sound", "as set")):
+    ttk.Entry(fold, textvariable=ftitle, width=10).pack(side="left", padx=4)
+    for text, m in (("Play once", "Play / Stop"), ("Loop", "Loop / Stop"), ("As set", "as set")):
         ttk.Radiobutton(fold, text=text, variable=fplay, value=m).pack(side="left", padx=(6, 0))
     Tip(fold, "Every sound gets its own key inside a folder, in list order; when a folder is full the next one is "
               "made (name, name 2...). The folder keys fill the page. Off = keys as mapped on the grid.")
     for x in (fold_on, fper, ftitle):
         x.trace_add("write", lambda *_: draw())
     for text, cmd in (("Add folder...", folder_to_key), ("Add files...", files_to_key),
-                      ("Selected sounds here", lambda: assign(picked(), cur.get()) if picked() else
+                      ("Picked sounds here", lambda: assign(picked(), cur.get()) if picked() else
                        messagebox.showinfo("Assign", "Select sounds in the list first.")),
-                      ("Clear key", clear_key)):
-        n_ = len(kbtns.grid_slaves())  # two by two: all four stay on screen in a narrow window
-        ttk.Button(kbtns, text=text, style="Tool.TButton", command=cmd).grid(row=n_ // 2, column=n_ % 2,
-                                                                             sticky="ew", padx=(0, 4), pady=(0, 4))
-    kbtns.columnconfigure((0, 1), weight=1)
+                      ("Clear key", clear_key), ("Change key", change_key), ("Edit key...", edit_key)):
+        n_ = len(kbtns.grid_slaves())  # three to a row: all six stay on screen in a small window
+        b = ttk.Button(kbtns, text=text, style="Tool.TButton", command=cmd)
+        b.grid(row=n_ // 3, column=n_ % 3, sticky="ew", padx=(0, 4), pady=(0, 4))
+        if cmd == change_key:
+            Tip(b, "The selected key that's in Stream Deck: stored as this Action, with this name. Its sounds, their settings "
+                   "and its look stay.")
+    kbtns.columnconfigure((0, 1, 2), weight=1)
     apply_btn.config(command=apply)
     send_btn = ttk.Button(runbar, text="Send to Stream Deck", style="Accent.TButton", command=send)
     send_btn.pack(side="left")
     direct = tk.BooleanVar(value=sc.get("direct", SD_EXE.exists()))
-    ttk.Checkbutton(runbar, text="Install directly (no import prompt; restarts Stream Deck)", variable=direct,
-                    state="normal" if SD_EXE.exists() else "disabled").pack(side="left", padx=12)
+    direct_cb = ttk.Checkbutton(runbar, text="Install directly (no import prompt; restarts Stream Deck)", variable=direct,
+                                state="normal" if SD_EXE.exists() else "disabled")
     status.pack(side="left", fill="x", expand=True, padx=6)
     tree.bind("<<TreeviewSelect>>", on_pick)
+    for ev in ("<ButtonRelease-1>", "<KeyRelease>"):  # picked by hand: they stay picked when a key is clicked
+        tree.bind(ev, lambda e: st.update(auto=None), add="+")
     ui_keys(page, {"<Delete>": remove, "<Control-a>": lambda: tree.selection_set(tree.get_children()),
                    "<space>": preview})
     k["device"].trace_add("write", on_device)
@@ -632,8 +954,17 @@ def streamdeck_tab(page, cfg, made):
         x.trace_add("write", lambda *_: draw())
     kind_v.trace_add("write", key_changed)
     title_v.trace_add("write", key_changed)
-    if "cols" not in sc:
+    if "cols" not in sc or not was_dev:
         on_device()
+    if deck:  # the page it was on; the first time, the connected deck's own
+        onto.trace_add("write", on_onto)
+        on_page.trace_add("write", show_page)
+        on_page.set(sc.get("page", ""))
+        was_on = next((x for x in profiles()[1:] if deck["folder"](x).name == sc.get("onto")), None)
+        onto.set(was_on or (profiles()[1:] or [NEW])[0] if "onto" in sc and sc["onto"] or "onto" not in sc and
+                 k["device"].get().startswith("[connected]") else NEW)
+        deck["listeners"].append(lambda: show_page())
+        page.bind("<Map>", lambda e: look())  # what Stream Deck changed while another page was looked at
     draw()
     save.add = add  # accepted files from the Link tab
 
@@ -644,6 +975,9 @@ def streamdeck_tab(page, cfg, made):
         show()
         return new
     save.put, save.sounds, save.install, save.picked = put, sounds, install, picked
+    save.view = {"grid": kgrid, "device": k["device"], "onto": onto, "page": on_page, "kind": kind_v, "title": title_v, "per": per,
+                 "set_kind": set_kind_v, "settings": v, "profiles": profiles, "pages": names, "new": NEW,
+                 "swap": lambda a, b: swap_keys(one(a), one(b))}
     save.name = lambda: k["profile"].get().strip()  # the profile name Send to Stream Deck would use
     save.device = lambda: k["device"].get()
     save.more = lambda: []  # more right-click entries for the sound list (Send to <linked PC>)

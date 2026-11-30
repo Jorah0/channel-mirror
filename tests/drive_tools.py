@@ -147,6 +147,26 @@ def level_report(win):
     return rows, said
 
 
+def level_apply(win):
+    """The Sound levels list: wait till what it would change is verified, then apply it."""
+    t0 = time.time()
+
+    def go():
+        b = next(w for w in app.walk(win) if isinstance(w, ttk.Button) and str(w.cget("text")).startswith(("Apply", "Verifying")))
+        if b.instate(["!disabled"]):
+            seen.append(("applied", [tv.item(i, "values")[-1] for tv in app.walk(win) if isinstance(tv, ttk.Treeview)
+                                     for i in tv.get_children()]))
+            return b.invoke()
+        assert time.time() - t0 < 20, "never verified"
+        app.root.after(60, go)
+    go()
+
+
+def changes():
+    """The verified changes the last applied list showed."""
+    return [x for x in next(v for t, v in reversed(seen) if t == "applied") if "plays at" in x]
+
+
 # --- select buttons and the apply count
 btn("Sounds").invoke()
 assert btn("Apply", start=True).cget("text") == "Apply to 4 keys", btn("Apply", start=True).cget("text")
@@ -200,12 +220,25 @@ btn("Set to").invoke()
 next(s for s in shown(ttk.Scale)).set(100)
 apply()
 btn("Match loudness").invoke()
+before = (settings("0,0"), settings("1,0"))
+answer("Sound levels", level_report)
 apply()
+assert (settings("0,0"), settings("1,0")) == before  # shown first; Close changes nothing
+assert "matched" not in deck["status"](), deck["status"]()
+answer("Sound levels", level_apply)
+apply()
+assert changes(), seen[-1]
 loud_v, quiet_v = settings("0,0")[0]["volume"], settings("1,0")[0]["volume"]
 assert quiet_v == 100 and loud_v < 30, (loud_v, quiet_v)  # 0.8 vs 0.1 amplitude: ~18 dB apart
 btn("Tune to level").invoke()
 combo("Everything at my effects level", "Everything at my effects level")
+before = (settings("0,0"), settings("1,0"))
+answer("Sound levels", level_report)
 apply()
+assert (settings("0,0"), settings("1,0")) == before  # shown first; Close changes nothing
+answer("Sound levels", level_apply)
+apply()
+assert changes(), seen[-1]
 lvl = cm.sd_listen(snd / "loud.wav")["level"]
 want = max(1, min(100, round(100 * 10 ** ((cm.SD_LEVELS["effect"] - lvl) / 20))))
 assert settings("0,0")[0]["volume"] == want, (settings("0,0")[0]["volume"], want)

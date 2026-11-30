@@ -1,8 +1,8 @@
 """UI pieces for links and linked computers used by every tab: incoming prompts, linked bar, library."""
 import shutil
 from pathlib import Path
-from .mirror import clean_name, natural
-from .deck import sd_folder_map, sd_keypad, sd_kind, sd_place, sd_sounds, sd_title
+from .mirror import natural, sound_name, sounds_name
+from .deck import sd_folder_map, sd_keypad, sd_kind, sd_name, sd_place, sd_sounds
 from .vts import VTS_EXT
 from .link import LINK_INBOX, LINK_TARGETS, link_safe_name
 from .peers import (
@@ -135,7 +135,7 @@ def ui_send_linked(parent, hub, files):
             return status.config(text="Pick a linked computer (link one in the Linked computers tab first).")
         target = tabs[to.get()]
         ok = [f for f in files if f.suffix.lower() in PEER_FILES[target]]
-        spec = {"sounds": [{"file": i, "title": clean_name(f.stem)[:60]} for i, f in enumerate(ok)]} \
+        spec = {"sounds": [{"file": i, "title": sound_name(f)[:60]} for i, f in enumerate(ok)]} \
             if target == "soundboard" else {}
         try:
             if not ok:
@@ -454,7 +454,8 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
 
     def rkeys():
         i = ridx()
-        keys = dict(rpages()[i]["keys"]) if i is not None else {}
+        keys = {k: {**a, "name": sounds_name(map(str, a.get("sounds") or ()), more=True)} if a else a  # (one with no name)
+                for k, a in rpages()[i]["keys"].items()} if i is not None else {}
         for o in ops:  # what the staged changes would make
             if o["page"] == i:
                 if o["op"] == "clear":
@@ -495,13 +496,13 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
         if a and a.get("staged"):
             return f"{a.get('title') or 'changed'}\n(to send)", UI["auto"], UI["text"]
         if a:
-            return f"{(a.get('title') or a.get('kind') or '').replace(chr(10), ' ')[:18]}", (
+            return f"{(a.get('title') or a.get('name') or a.get('kind') or '').replace(chr(10), ' ')[:18]}", (
                 UI["sound"] if a.get("sounds") else UI["other"]), UI["text"]
         return f"{c + 1},{r + 1}", UI["empty"], UI["muted"]
 
     def ltile(pos):
         a = lkeys().get(pos)
-        k = {pos: {"title": sd_title(a) or sd_kind(a), "sounds": sd_sounds(a)}} if a else {}
+        k = {pos: {"title": sd_name(a) or sd_kind(a), "sounds": sd_sounds(a)}} if a else {}
         return tile(k, L["sel"], pos)
 
     def toggle(side, pos):
@@ -571,7 +572,7 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
                     link_check_file(f, LINK_AUDIO)
             except (ValueError, OSError) as e:
                 return status.config(text=f"Can't send that: {e}")
-            stage({"op": "sounds", "key": k, "files": files, "title": clean_name(Path(files[0]).stem)},
+            stage({"op": "sounds", "key": k, "files": files, "title": sounds_name(files, more=True)},
                   f"{len(files)} sound(s) on key {k}")
 
     def rename():
@@ -602,7 +603,7 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
         for k, to in plan.items():
             if to:
                 ops.append({"op": "put", "key": to, "packed": packed[k], "page": ridx(), "page_name": R["page"].get(),
-                            "title": sd_title(packed[k]["action"]) or sd_kind(packed[k]["action"]),
+                            "title": sd_name(packed[k]["action"]) or sd_kind(packed[k]["action"]),
                             **({"from": (lpage(), k, copy.deepcopy(lkeys()[k]))} if move else {})})
         L["sel"].clear()
         R["sel"].clear()

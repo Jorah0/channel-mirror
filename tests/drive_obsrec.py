@@ -110,7 +110,7 @@ def bind(pos, **setv):
         R["state"]["keys"]["vars"][k].set(x)
     app.click(R["state"]["keys"]["grid"].tiles[pos])
     app.button("Put them there", picker()).invoke()
-    assert app.wait(lambda: not deck["saving"](), 10)
+    assert app.wait(lambda: not picker() and not deck["saving"](), 15)  # (it may listen to the sounds there first)
     app.pump(0.1)
 
 
