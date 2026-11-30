@@ -800,14 +800,18 @@ class DeckGrid:
         self.tile, self.on_click, self.on_double, self.on_menu, self.on_drop, self.tip = (
             tile, on_click, on_double, on_menu, on_drop, tip)
         self.tiles, self.size, self.drag = {}, None, {}
-        self.lines = 3  # of text on a tile
+        self.lines, self.chars = 3, 12  # of text on a tile, its width
 
-    def fit(self, rows, height):
-        """Tiles as tall (3 lines of text, 2 or 1) as rows of them fit in height; is that another size than now?"""
+    def fit(self, cols, rows, width, height):
+        """Tiles as wide (12 characters, or fewer) and as tall (3 lines of text, 2 or 1) as that many of them fit in there; is
+        that another size than now?"""
         from tkinter import font
-        line = font.Font(root=self.frame, font=UI["small"]).metrics("linespace")
-        was, self.lines = self.lines, next((n for n in (3, 2) if rows * (n * line + 14) <= height), 1)
-        return self.lines != was
+        f, was = font.Font(root=self.frame, font=UI["small"]), (self.lines, self.chars)
+        line, ch = f.metrics("linespace"), f.measure("0")
+        self.lines = next((n for n in (3, 2) if rows * (n * line + 14) <= height), 1)
+        self.chars = max(2, min(12, (width // cols - 12) // ch))
+        self.whole = cols * (12 * ch + 12)  # how wide they'd be, had they the room
+        return (self.lines, self.chars) != was
 
     def draw(self, cols, rows):
         import tkinter as tk
@@ -832,7 +836,9 @@ class DeckGrid:
                     self.tiles[pos] = w
         for pos, w in self.tiles.items():
             text, bg, fg = self.tile(pos)
-            w.config(text=text, bg=bg, fg=fg, height=self.lines,
+            if self.chars < 12:  # narrow: the start of each line, rather than the middle of what's wrapped (all of it: the tip)
+                text = chr(10).join(x[:self.chars].strip() for x in text.split(chr(10))[:self.lines])
+            w.config(text=text, bg=bg, fg=fg, height=self.lines, width=self.chars, wraplength=96 if self.chars == 12 else 0,
                      highlightbackground=UI["accent2"] if bg == UI["accent"] else UI["border"])
 
     def _motion(self, e):

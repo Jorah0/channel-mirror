@@ -114,7 +114,8 @@ cm.rec_command = lambda area, fps, out, mouse=True: [sys.executable, "-c", FAKE_
 held, bars, windows = {}, {}, {}
 real = {n: getattr(cm, n) for n in ("link_tab", "sd_editor_tab", "ui_linked_bar", "ui_remote_deck", "ui_remote_vts",
                                      "recorder_tab", "vts_tab", "ui_library", "import_tab", "music_tab",
-                                     "ui_send_linked")}
+                                     "ui_send_linked", "streamdeck_tab")}
+cm.streamdeck_tab = lambda *a, **k: held.setdefault("sb", real["streamdeck_tab"](*a, **k))
 cm.link_tab = lambda *a, **k: held.setdefault("link", real["link_tab"](*a, **k))
 cm.sd_editor_tab = lambda *a, **k: held.setdefault("editor", real["sd_editor_tab"](*a, **k))
 cm.recorder_tab = lambda *a, **k: held.setdefault("rec", real["recorder_tab"](*a, **k))
@@ -519,6 +520,68 @@ def tour():
             "*.sdProfile/manifest.json")), 30, "installed on PC-A")
         inst.invoke()
         print(f"soundboard installed into PC-A's Stream Deck as '{name}' once accepted there")
+
+        # the soundboard here straight onto PC-A's real keys: its Stream Deck picked as the Device, files picked here put on its
+        # positions (a folder of two on a free key, one onto a sound key it has), kept there in the folder named here. Declined:
+        # nothing there changes and they're back on their keys here; accepted: on its Stream Deck. This PC's own isn't touched
+        sb, sbt = held["sb"], tabs["Stream Deck soundboard"]
+        V, zoo = sb.view, tmp / "zoo pick"
+        zoo.mkdir()
+        nb.select(sbt)
+        V["device"].set("PC-A (linked computer)")
+        wait(lambda: V["onto"].get().startswith("A-Main"), 30, "PC-A's Stream Deck in the soundboard")
+        b0 = {p: ed["keys"](pf) for lb in ed["profiles"]() for p, pf in ed["pages"](lb)}
+        a0, pushed0 = a_keys(), len(pushed)
+        used = next(p for p, v in a0.items() if v.endswith("|Sound"))
+        assert V["page"].get() == "Page 1" and str(V["grid"].tiles[used].cget("text")).endswith("\nSound"), V["page"].get()
+        btn(sbt, "Clear all").invoke()
+        picks[:] = [wav(zoo / f"roar {i}.wav", 900 + i) for i in (1, 2)]
+        cm.ui_pick_sounds = lambda *a, **k: list(picks)
+        btn(sbt, "Add files...").invoke()
+        V["set_kind"].set("Folder")
+        V["per"].set(2)
+        btn(sbt, "Assign in sets").invoke()
+        spot = {s["key"] for s in sb.sounds}
+        assert len(spot) == 1 and "" not in spot, spot
+        to = ",".join(str(int(x) - 1) for x in spot.pop().split(","))
+        assert to not in a0, (to, a0)
+        sb.put([{"path": wav(zoo / "hiss.wav", 950), "key": ",".join(str(int(x) + 1) for x in used.split(",")), "title": "Hiss",
+                 "mode": cm.SD_MODES[1], "fade": cm.SD_FADES[0], "fade_len": 1, "volume": 45}])
+        V["folder"].set("Zoo night")
+
+        def to_a(answer):
+            n0 = answered()
+            a_answers(answer)
+            btn(sbt, "Send to PC-A").invoke()
+            wait(lambda: answered() > n0, 40, "asked on PC-A")
+            return [x for x in a_log() if "proposal" in x][-1]["lines"]
+        lines = " | ".join(to_a(False))
+        assert all(x in lines for x in ("2 key(s) on A-Main", "Zoo night", "roar 1.wav", "hiss.wav", "in a new folder 'Roar'")), lines
+        wait(lambda: len([s for s in sb.sounds if s["key"]]) == 3, 20, "declined: back on their keys")
+        assert a_keys() == a0 and not (work / "A_Incoming" / "Received" / "Zoo night").exists()
+        to_a(True)
+        wait(lambda: a_keys().get(to, "") == "Roar|Create Folder" and a_keys()[used].endswith("|Random x2"), 30, "on PC-A's keys")
+        kept_there = work / "A_Incoming" / "Received" / "Zoo night"
+        assert sorted(f.name for f in kept_there.iterdir()) == ["hiss.wav", "roar 1.wav", "roar 2.wav"]
+        assert (kept_there / "roar 2.wav").read_bytes() == (zoo / "roar 2.wav").read_bytes()
+        plays = []
+        for m in (work / "A_SD" / "ProfilesV3" / "A-Main.sdProfile" / "Profiles").glob("*/manifest.json"):  # in its real files
+            for a in next(iter(json.loads(m.read_text())["Controllers"]))["Actions"].values():
+                plays += [(Path(x["Settings"]["path"]), x["Settings"]["volume"]) for x in cm.sd_sounds(a or {})]
+        wait(lambda: not [s for s in sb.sounds if s["key"]], 10, "sent: off their keys here")
+        assert {(kept_there / "hiss.wav", 45), (kept_there / "roar 1.wav", 100), (kept_there / "roar 2.wav", 100)} <= set(plays), plays
+        tile = lambda: str(V["grid"].tiles[to].cget("text"))  # (in a narrow window: the start of each line)
+        try:
+            wait(lambda: tile().startswith("Roar\nCre"), 20, "its new keys show here")
+        except AssertionError:
+            print("the key shows", repr(tile()), V["grid"].chars, V["grid"].lines, V["device"].get(), V["page"].get())
+            raise
+        assert {p: ed["keys"](pf) for lb in ed["profiles"]() for p, pf in ed["pages"](lb)} == b0 and len(pushed) == pushed0
+        assert any("3 sound(s) added there" in x[2] for x in hub["log"]), hub["log"][-4:]
+        V["device"].set(next(x for x in V["devices"]() if "linked" not in x))
+        btn(sbt, "Clear all").invoke()
+        print("the soundboard onto PC-A's own keys: declined -> nothing there, back on their keys here; accepted -> a folder of two and "
+              "one onto a sound key, from its Incoming / Received / Zoo night, in its Stream Deck's files; nothing changed here")
 
         # VTube Studio backgrounds with "set them up there": accepted, then PC-A asks where to bind them. Nothing is
         # closed or made before someone there clicks a key and Bind: then the hotkeys (its model Wolf; VTube Studio

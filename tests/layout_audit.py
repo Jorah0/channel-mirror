@@ -59,6 +59,17 @@ def lost(top):
             for w in walk(top) if isinstance(w, CONTROLS) and squeezed(w, top)]
 
 
+def cut(top):
+    """Keys of the soundboard's grid that are cut off: each must be whole."""
+    grid, out = cm.held["soundboard"].view["grid"], []
+    for p, t in grid.tiles.items():
+        f = grid.frame.master
+        if (squeezed(t, top) or t.winfo_rootx() + t.winfo_width() > f.winfo_rootx() + f.winfo_width()
+                or t.winfo_rooty() + t.winfo_height() > f.winfo_rooty() + f.winfo_height()):
+            out.append(f"key {p}")
+    return out
+
+
 def tour():
     r = tk._default_root
     r.geometry(f"{W}x{H}+0+0")
@@ -83,8 +94,19 @@ def tour():
                 for p in dict.fromkeys((V["onto"].get(), V["new"])):
                     V["onto"].set(p)
                     r.update()
-                    if lost(tab):
-                        found[f"{name} / {d[:24]} / {p[:20]}"] = lost(tab)
+                    if lost(tab) or cut(tab):
+                        found[f"{name} / {d[:24]} / {p[:20]}"] = lost(tab) + cut(tab)
+            # and a linked computer's keys
+            listing = {"sets": True, "devices": [{"name": "Their Stream Deck XL 8x4"}], "deck": [{
+                "profile": "Their profile", "device": "Their Stream Deck XL 8x4", "grid": [8, 4], "pages": [{"name": "Page 1", "keys": {}}]}]}
+            cm.held["soundboard"].link({"peers": lambda: [{"id": "x", "name": "A computer with a long name"}], "listeners": [], "me": lambda: "y",
+                                        "send": None, "run": lambda work, done: r.after(1, lambda: done(cm.peer_deck(listing)))})
+            V["device"].set("A computer with a long name (linked computer)")
+            r.after(50, lambda: r.setvar("asked", 1))
+            r.wait_variable("asked")
+            r.update()
+            if lost(tab) or cut(tab) or V["onto"].get() != "Their profile":
+                found[f"{name} / linked"] = lost(tab) + cut(tab) or V["onto"].get()
         elif lost(tab):
             found[name] = lost(tab)
     # the sidebar: every page's item shown whole inside it (above the status bar), its own controls on screen, and

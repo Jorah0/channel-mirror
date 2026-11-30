@@ -3,6 +3,7 @@ import copy
 import os
 from pathlib import Path
 from .mirror import clean_name, sound_name, sounds_name
+from .link import link_safe_folder
 from .deck import (
     SD_AUTO,
     SD_DEFAULT_OUT,
@@ -27,6 +28,7 @@ from .deck import (
     sd_missing,
     sd_move,
     sd_name,
+    sd_new_key,
     sd_order,
     sd_out,
     sd_out_name,
@@ -34,14 +36,14 @@ from .deck import (
     sd_play,
     sd_profile,
     sd_push,
-    sd_put,
     sd_running,
     sd_sounds,
     sd_stored,
     sd_title,
     sd_tune,
 )
-from .dialogs import ui_deck_sub, ui_key_dialog
+from .peers import PEER_GAP, PEER_NEW, peer_browse, peer_check_files, peer_deck, peer_name, peer_proposal
+from .dialogs import linked_names, ui_deck_lay, ui_deck_sub, ui_key_dialog
 from .ui import (
     DeckGrid,
     Tip,
@@ -58,13 +60,17 @@ from .ui import (
     ui_pick_sounds,
     ui_sound_form,
     ui_empty,
+    px,
 )
+from .ui_link import peer_batches
+
+FAR_WAIT = 15 * 60  # s a linked computer has to answer, until what was sent it counts as not put there
 
 
 def streamdeck_tab(page, cfg, made, deck=None):
     """The Stream Deck sub-app: sounds onto the keys of a page that's in Stream Deck (deck = the editor's shared API: one set
-    of changes, one undo), or onto a new profile's. made = files the Channel Mirror tab wrote this session. Returns a save()
-    for cfg."""
+    of changes, one undo), onto a linked computer's keys (sent as a proposal), or onto a new profile's. made = files the Channel
+    Mirror tab wrote this session. Returns a save() for cfg; save.link(hub) gives it the linked computers."""
     import tkinter as tk
     from tkinter import messagebox, ttk
 
@@ -72,7 +78,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
     sounds, keys = [], {}  # keys: 'col,row' (from 1) -> {"kind", "title"}
     cur = tk.StringVar(value="1,1")  # the deck key being edited
     # lay: what's to be put on the keys; live, real: the page in Stream Deck it goes on, and its keys (None: a new profile)
-    st = {"lay": {}, "live": None, "real": {}, "loading": False, "auto": []}
+    st = {"lay": {}, "live": None, "real": {}, "loading": False, "auto": [], "hub": None, "local": "", "away": None, "owed": []}
+    far = {}  # linked computers as Device lists them -> {"peer", "base", "deck" (peer_deck; None: not asked yet), "dev"}
     one = lambda p0: "{},{}".format(*(int(x) + 1 for x in p0.split(",")))  # grid pos (from 0) -> key (from 1)
     zero = lambda pos: "{},{}".format(*(int(x) - 1 for x in pos.split(",")))
     NEW = "A new profile"
@@ -86,14 +93,16 @@ def streamdeck_tab(page, cfg, made, deck=None):
     k = {"profile": tk.StringVar(value=sc.get("profile", "Soundboard")),
          "device": tk.StringVar(value=was_dev or next(iter(devices))),
          "cols": tk.IntVar(value=sc.get("cols", 5)), "rows": tk.IntVar(value=sc.get("rows", 3))}
+    st["local"] = k["device"].get()
     adders = ttk.Frame(bar)
     adders.pack(side="left")
-    for text, cmd in (("Undo", lambda: deck and deck["undo"]()), ("Refresh", lambda: look(True))):
+    for text, cmd in (("Undo", lambda: deck and mine() and deck["undo"]()), ("Refresh", lambda: look(True))):
         ttk.Button(bar, text=text, style="Tool.TButton", command=cmd).pack(side="right", padx=(6, 0))
     bar2 = ttk.Frame(page, padding=(10, 0, 10, 4))  # the deck on its own row, so it stays on screen
     bar2.pack(fill="x")
     ttk.Label(bar2, text="Device").pack(side="left")
-    dev_cb = ttk.Combobox(bar2, textvariable=k["device"], values=tuple(devices), state="readonly", width=30)
+    ttk.Style().configure("Wide.TCombobox", postoffset=(0, 0, px(300), 0))  # its list is wider than it: whole names
+    dev_cb = ttk.Combobox(bar2, textvariable=k["device"], values=tuple(devices), state="readonly", width=30, style="Wide.TCombobox")
     dev_cb.pack(side="left", padx=6)
     onto, on_page = tk.StringVar(value=NEW), tk.StringVar()
     ttk.Label(bar2, text="Put them on").pack(side="left", padx=(6, 0))
@@ -109,6 +118,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
                     ("Profile name", ttk.Entry(for_new, textvariable=k["profile"], width=18))):
         ttk.Label(for_new, text=text).pack(side="left")
         w.pack(side="left", padx=(4, 12))
+    Tip(dev_cb, "A Stream Deck of this PC, or of a linked computer: its pages show here, and Send puts the sounds on its keys "
+                "there (accepted there first, unless it lets this PC add sounds).")
     Tip(onto_cb, "A profile that's in Stream Deck: its keys show here, and the sounds go on them (what's there stays). Or a "
                  "new profile with only these sounds.")
 
@@ -155,8 +166,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
                      on_menu=lambda p, e: key_menu(one(p), e), on_drop=lambda a, b: swap_keys(one(a), one(b)),
                      tip=lambda p: tip_for(one(p)))
     kgrid.frame.pack()
-    kgrid.frame.bind("<Configure>", lambda e: gridf.config(width=kgrid.frame.winfo_reqwidth()))
-    gridf.bind("<Configure>", lambda e: kgrid.fit(deck_size()[1], e.height) and draw())
+    gridf.bind("<Configure>", lambda e: kgrid.fit(*deck_size(), e.width, e.height) and draw())
     ttk.Label(deckf, text="Click a key to select it  -  drag keys to swap them  -  right-click for more",
               style="Hint.TLabel").pack(side="bottom", anchor="w", pady=(6, 0))
     ke = ttk.LabelFrame(deckf, text="Selected key")
@@ -203,21 +213,49 @@ def streamdeck_tab(page, cfg, made, deck=None):
     status = ttk.Label(runbar, style="Status.TLabel", anchor="w",
                        text="Add sounds, map them to keys, then Send to Stream Deck.")
 
+    def other():
+        """The linked computer whose Stream Deck is picked (as in far), or None: this PC's."""
+        return far.get(k["device"].get())
+
+    def local():
+        """This PC's Stream Deck that's picked (or was, before a linked computer's): (model, id, columns, rows)."""
+        return devices.get(st["local"]) or next(iter(devices.values()))
+
+    def board():
+        """The Stream Decks the keys are of, as the editor or peer_deck reads them (None: there's none, or not asked yet)."""
+        return other()["deck"] if other() else deck
+
+    def there():
+        """The profiles there are on the picked Stream Deck."""
+        f, d = other(), board()
+        return [x for x in d["profiles"]() if (not f["dev"] or d["device"](x) == f["dev"] if f else d["device"](x) == local()[1])] if d else []
+
     def profiles():
-        return [NEW] + ([x for x in deck["profiles"]() if deck["device"](x) == devices[k["device"].get()][1]] if deck else [])
+        return there() if other() else [NEW] + there()
 
     def names():
-        return [n for n, _ in deck["pages"](onto.get())] if onto.get() != NEW else []
+        return [n for n, _ in board()["pages"](onto.get())] if onto.get() in there() else []
 
     def live():
-        """(profile, page file) the sounds go on; None = a new profile."""
-        pf = dict(deck["pages"](onto.get())).get(on_page.get()) if onto.get() in profiles()[1:] else None
+        """(profile, page file) the sounds go on; None = a new profile (or, on a linked computer, nowhere yet)."""
+        pf = dict(board()["pages"](onto.get())).get(on_page.get()) if onto.get() in there() else None
         return (onto.get(), pf) if pf else None
+
+    def mine():
+        """Are the keys shown this PC's, to be changed here? A linked computer's aren't: said."""
+        if other():
+            status.config(text=f"That's {other()['peer']['name']}'s: from here sounds are only added to its keys. Changing its keys: Open its "
+                               "Stream Deck... in the Stream Deck editor tab. Undo is there too, on its side.")
+        return not other()
+
+    def kinds():
+        """How each key is to be made (one that's there takes several sounds, whatever it is)."""
+        return {**keys, **{one(p): {"kind": "Random Action"} for p in st["real"]}}
 
     def deck_size():
         w = st["live"]
         if w:
-            c, r_ = deck["grid"](w[0])
+            c, r_ = board()["grid"](w[0])
             for p0 in st["real"]:
                 x, y = map(int, p0.split(","))
                 c, r_ = max(c, x + 1), max(r_, y + 1)
@@ -231,7 +269,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         sel = keep if keep is not None else tree.selection()
         tree.delete(*tree.get_children())
         for i, s in enumerate(sounds):
-            tree.insert("", "end", iid=str(i), values=(s["title"], s["key"] or ("-" if live() else "auto"), s["mode"],
+            tree.insert("", "end", iid=str(i), values=(s["title"], s["key"] or ("-" if live() or other() else "auto"), s["mode"],
                         s["fade"] + (f" {s['fade_len']}s" if s["fade"] != SD_FADES[0] else ""),
                         s["volume"], sd_out_name(sd_out(s["output"])), s["path"]))
         tree.selection_set([i for i in sel if tree.exists(i)])
@@ -249,16 +287,20 @@ def streamdeck_tab(page, cfg, made, deck=None):
 
     def draw():
         w = st["live"] = live()
-        st["real"] = {p: a for p, a in deck["keys"](w[1]).items() if a} if w else {}
+        st["real"] = {p: a for p, a in board()["keys"](w[1]).items() if a} if w else {}
         c_n, r_n = deck_size()
-        if st.get("shown") != bool(w):  # a new profile's own rows only when there's one
-            st["shown"] = bool(w)
-            (for_new.pack_forget if w else on_there.pack_forget)()
-            fold.pack_forget() if w else fold.pack(fill="x", pady=(6, 0), before=lvl)
-            on_there.pack(side="left") if w else for_new.pack(fill="x", after=bar2)
-            direct_cb.pack_forget() if w else direct_cb.pack(side="left", padx=12, before=status)
+        old = bool(w or other())
+        if st.get("shown") != (old, bool(other())):  # a new profile's own rows only when there's one
+            st["shown"] = (old, bool(other()))
+            (for_new.pack_forget if old else on_there.pack_forget)()
+            fold.pack_forget() if old else fold.pack(fill="x", pady=(6, 0), before=lvl)
+            on_there.pack(side="left") if old else for_new.pack(fill="x", after=bar2)
+            direct_cb.pack_forget() if old else direct_cb.pack(side="left", padx=12, before=status)
+            kept_in.pack(side="left", padx=12, before=status) if other() else kept_in.pack_forget()
+        deckf.config(text=f"Stream Deck keys on {other()['peer']['name'][:24]}" if other() else "Stream Deck keys")
+        send_btn.config(text=f"Send to {other()['peer']['name'][:24]}" if other() else "Send to Stream Deck")
         status_note = ""
-        f = None if w else folders_opt()
+        f = None if old else folders_opt()
         if f:  # preview: the folder keys, filled in order
             per_ = max(1, min(f["per"], c_n * r_n - 1))
             sizes = [min(per_, len(sounds) - i) for i in range(0, len(sounds), per_)]
@@ -271,9 +313,10 @@ def streamdeck_tab(page, cfg, made, deck=None):
         else:
             notes = []  # mid-edit conflicts: shown (the rest is drawn all the same), and Send reports them too
             st["lay"] = {f"{c + 1},{r + 1}": x for (c, r), x in sd_layout(
-                [s for s in sounds if s["key"]] if w else sounds, keys, c_n, r_n, notes).items()}
+                [s for s in sounds if s["key"]] if old else sounds, kinds(), c_n, r_n, notes).items()}
             status_note = "; ".join(notes[:2])
-        kgrid.fit(r_n, max(gridf.winfo_height(), 1) if gridf.winfo_ismapped() else 9999)
+        kgrid.fit(c_n, r_n, *((max(gridf.winfo_width(), 1), max(gridf.winfo_height(), 1)) if gridf.winfo_ismapped() else (9999, 9999)))
+        gridf.config(width=kgrid.whole)
         kgrid.draw(c_n, r_n)
         if status_note:
             status.config(text=status_note)
@@ -285,7 +328,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         if a:  # a key that's there, and what will be added to it
             return (f"{sd_name(a)[:22 if kgrid.lines > 2 else 12]}\n" + (f"+{len(group)} to add" if group else sd_kind(a)[:16]),
                     *((UI["accent"], UI["on_accent"]) if pos == cur.get() else
-                      (UI["auto"] if group else UI["missing"] if sd_missing(a) else UI["sound"] if sd_stored(a) else
+                      (UI["auto"] if group else UI["missing"] if not other() and sd_missing(a) else UI["sound"] if sd_stored(a) else
                        UI["other"], UI["text"])))
         if kind == "Folder" and None in group:  # (one key per sound, in folders: they fill the page)
             return f"{title[:22]}\nFolder x{len(group)}", UI["sound"], UI["text"]
@@ -306,7 +349,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
             return "\n".join([f"Key {pos}: {sd_name(a) or '(no name)'} - {sd_kind(a)}"] + [
                 f"  - {Path((s.get('Settings') or {}).get('path', '')).name}" for s in sd_sounds(a)[:10]] + [
                 f"  + {Path(s['path']).name} (to add)" for s in group[:10]] + [
-                "Double-click to open it" if a.get("UUID") in (SD_FOLDER, SD_PARENT) else "Double-click to edit it"])
+                f"(on {other()['peer']['name']})" if other() else "Double-click to open it" if a.get("UUID") in (
+                    SD_FOLDER, SD_PARENT) else "Double-click to edit it"])
         if kind == "Folder" and None in group:
             return f"Key {pos}: folder '{title}' with {len(group)} sound(s), one key each, in list order."
         if not group:
@@ -343,6 +387,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
     def change(fn, msg):
         """A change to the page in Stream Deck, right away (one undo): fn(its keys, edit). Said when it can't be."""
         w = live()
+        if not mine():
+            return pick_key(cur.get())
         try:
             deck["change"](lambda edit: fn(sd_keypad(edit(w[1])), edit), msg)
         except ValueError as e:
@@ -377,7 +423,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
 
     def edit_key():
         a = st["real"].get(zero(cur.get()))
-        new = ui_key_dialog(page, a) if a else None
+        new = ui_key_dialog(page, a) if a and mine() else None
         if new is not None and new != a:
             change(lambda kp, edit: kp.update({zero(cur.get()): new}), f"Key {cur.get()} edited")
 
@@ -385,7 +431,9 @@ def streamdeck_tab(page, cfg, made, deck=None):
         """Double-click: a folder is opened (or left), a key that's there edited, else its name typed."""
         pick_key(pos)
         a, w = st["real"].get(zero(pos)), st["live"]
-        if a and a.get("UUID") in (SD_FOLDER, SD_PARENT):
+        if a and a.get("UUID") in (SD_FOLDER, SD_PARENT) and other():
+            status.config(text="That opens a folder there: pick its page above to see inside it.")
+        elif a and a.get("UUID") in (SD_FOLDER, SD_PARENT):
             at = deck["pages"](w[0])
             to = ui_deck_sub(deck, w[0], a) if a["UUID"] == SD_FOLDER else next(
                 (p for _, p in at if any(ui_deck_sub(deck, w[0], x) == w[1] for x in deck["keys"](p).values()
@@ -448,13 +496,18 @@ def streamdeck_tab(page, cfg, made, deck=None):
         status.config(text=f"{len(idx)} sound(s) mapped to key {pos}.")
 
     def swap_keys(a, b):
+        if st["real"].get(zero(a)) and other():  # only what was to be added to it
+            idx = [i for i, s in enumerate(sounds) if s["key"] == a]
+            return assign(idx, b) if idx else mine() and None
         if st["live"] and st["real"].get(zero(a)):  # a key that's there: moved right away, with what's to be added to it
             for s in sounds:
                 s["key"] = b if s["key"] == a else a if s["key"] == b else s["key"]
             keys[a], keys[b] = keys.get(b, {}), keys.get(a, {})
             change(lambda kp, edit: sd_move(kp, zero(a), zero(b)), f"Key {a} moved to {b} (anything there swapped places)")
             return
-        if st["live"]:  # sounds still to be put there: to the other key
+        if st["live"] or other():  # sounds still to be put there: to the other key, as they're to be stored
+            if a in keys and not st["real"].get(zero(b)) and not any(s["key"] == b for s in sounds):
+                keys[b] = keys.pop(a)
             return assign([i for i, s in enumerate(sounds) if s["key"] == a], b)
         if folders_opt():
             return status.config(text="With 'one key per sound, in folders' on, the folders fill the page in order; "
@@ -573,7 +626,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         pos = pos or cur.get()
         a = st["real"].get(zero(pos))
         if a and not any(s["key"] == pos for s in sounds):  # (else only what was to be added to it)
-            if messagebox.askyesno("Delete key", f"Delete key {pos} ('{sd_name(a) or sd_kind(a)}') from this page?"):
+            if mine() and messagebox.askyesno("Delete key", f"Delete key {pos} ('{sd_name(a) or sd_kind(a)}') from this page?"):
                 change(lambda kp, edit: kp.pop(zero(pos), None), f"Key {pos} deleted")
             return
         for s in sounds:
@@ -707,47 +760,118 @@ def streamdeck_tab(page, cfg, made, deck=None):
     ui_multi_rows(tree, edit_cell, drop_on_key)
 
     def on_device(*_):
-        _, _, c, r_ = devices[k["device"].get()]
-        was = onto.get()
-        k["cols"].set(c), k["rows"].set(r_)
-        if was not in profiles():  # another deck: its own profiles
-            onto.set((profiles()[1:] or [NEW])[0])
+        if other():
+            st["away"] = st["away"] or (onto.get(), on_page.get())
+        else:
+            st["local"] = k["device"].get()
+            _, _, c, r_ = local()
+            k["cols"].set(c), k["rows"].set(r_)
+            (was, at), st["away"] = st["away"] or ("", ""), None
+            if was in profiles():  # back from a linked computer's: where it was
+                on_page.set(at)
+                onto.set(was)
+        if onto.get() not in profiles():  # another deck: its own profiles
+            onto.set((there() or profiles() or [""])[0])
+        else:  # (one that's called the same is another computer's all the same)
+            on_onto()
+        if other() and not other()["deck"]:
+            ask(other())
 
     def on_onto(*_):
         if on_page.get() not in names():
             on_page.set((names() or [""])[0])
         show_page()
 
+    def on_it(f, w):
+        """Is it that linked computer's page (as live() gave it) that's shown?"""
+        return bool(other()) and other()["peer"]["id"] == f["peer"]["id"] and live() == w
+
+    def peer_now(f):
+        """That linked computer as it's linked now (its link can be renewed meanwhile), or None."""
+        return next((p for p in st["hub"]["peers"]() if p["id"] == f["peer"]["id"]), None)
+
     def show_page(*_):
         st["live"] = live()
-        st["real"] = {p: a for p, a in deck["keys"](st["live"][1]).items() if a} if st["live"] else {}
+        st["real"] = {p: a for p, a in board()["keys"](st["live"][1]).items() if a} if st["live"] else {}
+        for x in [x for x in st["owed"] if on_it(x[0], x[1])]:  # not put on these keys there: back on them here
+            st["owed"].remove(x)
+            for s, pos in x[2]:
+                if not s["key"] and any(s is y for y in sounds):
+                    s["key"] = pos
+            keys.update({pos: c for pos, c in x[3].items() if c and pos not in keys})
         show()
         pick_key(cur.get())
 
     def look(fresh=False):
-        """What's in Stream Deck now (and plugged in): its profiles, pages and keys."""
+        """What's in Stream Deck now (and plugged in): its profiles, pages and keys. fresh: also on the linked computer."""
+        if fresh and other():
+            ask(other())
         if not deck:
             return
 
         def got(found):
-            i, at = devices[k["device"].get()][1], deck["folder"](onto.get()) if onto.get() != NEW else None
+            i, at = local()[1], deck["folder"](onto.get()) if not other() and onto.get() != NEW else None
             devices.clear()
             devices.update(found or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)})
-            dev_cb.config(values=tuple(devices))
+            list_devices()
+            if st["local"] not in devices:
+                st["local"] = by_id(i) or next(iter(devices))
+            if other():
+                return
             if k["device"].get() not in devices:
-                k["device"].set(by_id(i) or next(iter(devices)))
-            if at and not any(deck["folder"](x) == at for x in profiles()[1:]):
-                onto.set((profiles()[1:] or [NEW])[0])
+                k["device"].set(st["local"])
+            if at and not any(deck["folder"](x) == at for x in there()):
+                onto.set((there() or [NEW])[0])
             if on_page.get() not in names():
                 on_page.set((names() or [""])[0])
             show_page()
         deck["reload"](got, fresh)
 
+    def list_devices():
+        dev_cb.config(values=(*devices, *far))
+
+    def linked():
+        """The linked computers into the Device list: one entry each, until it's asked for its Stream Decks."""
+        now = linked_names(st["hub"])
+        for t in [t for t, f in far.items() if f["base"] not in now or now[f["base"]]["id"] != f["peer"]["id"]]:
+            del far[t]
+        for t, p in now.items():
+            if not any(f["base"] == t for f in far.values()):
+                far[t] = {"peer": p, "base": t, "deck": None, "dev": None}
+        list_devices()
+        if k["device"].get() not in devices and not other():  # not linked any more
+            k["device"].set(st["local"])
+
+    def ask(f, say=""):
+        """A linked computer's Stream Decks, as they are now: each in the Device list by itself, and all of them. say = told
+        in place of how that went."""
+        base, peer, hub = f["base"], peer_now(f), st["hub"]
+        if not peer:
+            return
+        status.config(text=say or f"Asking {peer['name']} for its Stream Decks...")
+
+        def done(r):
+            if not any(x["base"] == base and x["peer"]["id"] == peer["id"] for x in far.values()):  # unlinked meanwhile
+                return
+            if not isinstance(r, Exception) and not r["sets"]:
+                r = ValueError("Channel Mirror is older there - update it first")
+            if isinstance(r, Exception):
+                return status.config(text=say or f"Couldn't ask {peer['name']}: {r}")
+            was, on = k["device"].get(), other() and other()["base"] == base
+            for t in [t for t, x in far.items() if x["base"] == base]:
+                del far[t]
+            for dev in (None, *r["devices"]):
+                far.setdefault(f"{base} - {dev or 'all its Stream Decks'}", {"peer": peer, "base": base, "deck": r, "dev": dev})
+            list_devices()
+            if on:
+                k["device"].set(was if was in far else f"{base} - all its Stream Decks")
+                status.config(text=say or f"These are {peer['name']}'s keys: put sounds on them, then Send. Nothing here is changed.")
+        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]())), done)
+
     def save():
-        sc.update({n: x.get() for n, x in k.items()})
-        w = live()
-        sc.update(device_id=devices[k["device"].get()][1], onto=deck["folder"](w[0]).name if w else "", page=on_page.get(),
-                  set_kind=set_kind_v.get())
+        sc.update({n: x.get() for n, x in k.items()}, device=st["local"], set_kind=set_kind_v.get())
+        at, pg = st["away"] or (onto.get(), on_page.get())  # (a linked computer's isn't remembered: this PC's own)
+        sc.update(device_id=local()[1], onto=deck["folder"](at).name if deck and at in deck["profiles"]() else "", page=pg)
         try:
             sc["per"] = int(per.get())
         except (tk.TclError, ValueError):
@@ -786,22 +910,89 @@ def streamdeck_tab(page, cfg, made, deck=None):
         ValueError when it can't be done here."""
         if not SD_EXE.exists():
             raise ValueError("there's no Stream Deck app on this PC to install it into")
-        model, dev_id, _, _ = devices[k["device"].get()]
-        push(sd_install(name, (model, dev_id, *deck_size()), items, {}, folders=folders_opt()), name, len(items))
+        model, dev_id, *size = local()
+        push(sd_install(name, (model, dev_id, *(size if other() else deck_size())), items, {}, folders=folders_opt()), name, len(items))
+
+    def play(s):
+        return sd_play(Path(s["path"]).resolve(), s["title"], s["mode"], s["fade"], s["fade_len"], s["volume"], s["output"])
+
+    def to_put():
+        """The sounds that have a key; none, or some of them gone: said, and []."""
+        todo = [s for s in sounds if s["key"]]
+        if not todo:
+            messagebox.showinfo("Nothing to send", "Put sounds on keys first: pick them in the list and drag them onto a "
+                                "key (or Picked sounds here), or Assign in sets.")
+        missing = [str(s["path"]) for s in todo if not Path(s["path"]).is_file()]
+        if missing:
+            messagebox.showerror("Missing files", "These sounds no longer exist:\n" + "\n".join(missing[:20]))
+        return [] if missing else todo
+
+    def send_far(f, w):
+        """The sounds that have a key, onto those keys of the linked computer: one proposal (more than 200 sounds: several, one
+        after the other). What isn't put there (declined, changed meanwhile, off) is back on its keys here."""
+        if not w:
+            return status.config(text=f"Pick one of {f['peer']['name']}'s pages first (Refresh asks it again).")
+        todo, size, ops, files = to_put(), deck_size(), [], []
+        if not todo:
+            return
+        stored = {v: n for n, v in PEER_NEW.items()}
+        try:
+            for (c, r_), (kind, title, group) in sd_layout(todo, kinds(), *size).items():
+                pos = f"{c},{r_}"
+                if pos not in st["real"]:
+                    sd_new_key(kind, title, [play(s) for s in group], *size)  # (can it be one?)
+                ops.append({"op": "add", "page": w[1][1], "page_name": on_page.get(), "key": pos, "title": peer_name(title),
+                            "files": list(range(len(files), len(files) + len(group))), "new": stored[kind], "swap": False,
+                            "mark": (st["real"].get(pos) or {}).get("mark", ""), "play": [{
+                                "title": peer_name(s["title"]), "mode": s["mode"], "fade": s["fade"], "fade_len": int(s["fade_len"]),
+                                "volume": int(s["volume"])} for s in group]})
+                files += [Path(s["path"]) for s in group]
+            into = kept_v.get().strip() or sounds_name(files, 40) or f"{sound_name(files[0], 40)} and {len(files) - 1} more"
+            parts = peer_batches("edit", {"profile": w[0], "ops": ops, "folder": link_safe_folder(into)}, files)
+            for fs, sp in parts:
+                peer_check_files("edit", peer_proposal("edit", sp, len(fs)), fs)
+        except (ValueError, OSError) as e:  # nothing was sent
+            return messagebox.showerror("Not sent", str(e))
+        peer, seen = f["peer"], set()
+        went, as_ = [(s, s["key"]) for s in todo], {pos: keys.pop(pos, None) for pos in {s["key"] for s in todo}}
+
+        def batch(i):
+            now = peer_now(f)
+            if not now:
+                return answered(i, False, f"{peer['name']} isn't linked any more")
+            page.after(int(FAR_WAIT * 1000), lambda: i in seen or answered(i, False, f"{peer['name']} hasn't answered yet"))
+            st["hub"]["send"](now, "edit", *parts[i], then=lambda ok: answered(i, ok))
+
+        def answered(i, ok, why=""):
+            if i in seen:  # (late: what it is there now)
+                return ask(f)
+            seen.add(i)
+            if ok and i + 1 < len(parts):  # (that computer takes one at a time)
+                return page.after(int(PEER_GAP * 1000) + 1000, lambda: batch(i + 1))
+            why = why or st["hub"]["activity"].get(peer["id"], "")
+            if not ok:
+                left = {one(o["key"]) for _, sp in parts[i:] for o in sp["ops"]}
+                st["owed"].append((f, w, [x for x in went if x[1] in left], {pos: c for pos, c in as_.items() if pos in left}))
+                why += " - what wasn't put there is back on its keys here" + ("" if on_it(f, w) else ", once you look at that page again")
+                show_page()
+            status.config(text=why)
+            ask(f, why)
+        for s in todo:
+            s["key"] = ""
+        st["auto"] = []
+        show()
+        pick_key(cur.get())
+        status.config(text=f"Sending {len(files)} sound(s) to {peer['name']} - how it goes shows here and in the Linked computers tab.")
+        batch(0)
 
     def send_live(w):
         """The sounds that have a key, onto the page that's in Stream Deck: one change (one undo), sent at once."""
-        todo = [s for s in sounds if s["key"]]
+        todo = to_put()
         if not todo:
-            return messagebox.showinfo("Nothing to send", "Put sounds on keys first: pick them in the list and drag them onto a "
-                                       "key (or Picked sounds here), or Assign in sets.")
-        missing = [str(s["path"]) for s in todo if not Path(s["path"]).is_file()]
-        if missing:
-            return messagebox.showerror("Missing files", "These sounds no longer exist:\n" + "\n".join(missing[:20]))
+            return
         lb, size, got = w[0], deck_size(), []
-        play = lambda s: sd_play(Path(s["path"]).resolve(), s["title"], s["mode"], s["fade"], s["fade_len"], s["volume"], s["output"])
         try:
-            lay = sd_layout(todo, keys, *size)
+            lay = sd_layout(todo, kinds(), *size)
         except ValueError as e:
             return messagebox.showerror("Mapping", str(e))
         look = {}
@@ -809,7 +1000,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         def try_edit(p, pg=None):
             return look.setdefault(p, copy.deepcopy(deck["page"](p)) if pg is None else pg)
         try:
-            if not sd_put(sd_keypad(try_edit(w[1])), lay, play, *size, lambda a: inside(try_edit, lb, a))[0]:
+            if not ui_deck_lay(deck, try_edit, w, lay, play, size):
                 return status.config(text="They're all on those keys already, so nothing was sent.")
         except ValueError as e:
             return messagebox.showerror("Mapping", str(e))
@@ -818,12 +1009,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
                 "exits).\nClose it now and reopen it after?"):
             return
 
-        def fn(edit):
-            n, made = sd_put(sd_keypad(edit(w[1])), lay, play, *size, lambda a: inside(edit, lb, a))
-            new_pages(edit, lb, made)
-            got.append(n)
         try:
-            deck["change"](fn, f"{len(todo)} sound(s) put on {on_page.get()}")
+            deck["change"](lambda edit: got.append(ui_deck_lay(deck, edit, w, lay, play, size)), f"{len(todo)} sound(s) put on {on_page.get()}")
         except ValueError as e:
             return messagebox.showerror("Mapping", str(e))
         for s in todo:
@@ -836,6 +1023,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
         status.config(text=f"{got[0]} sound(s) put on {on_page.get()} of {lb}. Stream Deck closes and reopens for a few seconds.")
 
     def send():
+        if other():
+            return send_far(other(), live())
         if live():
             return send_live(live())
         if not sounds:
@@ -844,7 +1033,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         if missing:
             return messagebox.showerror("Missing files", "These sounds no longer exist:\n" + "\n".join(missing[:20]))
         save()
-        model, dev_id, _, _ = devices[k["device"].get()]
+        model, dev_id, _, _ = local()
         name = k["profile"].get().strip() or "Soundboard"
         safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in name)
         if direct.get() and SD_EXE.exists():
@@ -943,6 +1132,11 @@ def streamdeck_tab(page, cfg, made, deck=None):
     direct = tk.BooleanVar(value=sc.get("direct", SD_EXE.exists()))
     direct_cb = ttk.Checkbutton(runbar, text="Install directly (no import prompt; restarts Stream Deck)", variable=direct,
                                 state="normal" if SD_EXE.exists() else "disabled")
+    kept_in, kept_v = ttk.Frame(runbar), tk.StringVar()
+    ttk.Label(kept_in, text="Kept there in folder").pack(side="left")
+    ttk.Entry(kept_in, textvariable=kept_v, width=16).pack(side="left", padx=(6, 0))
+    Tip(kept_in, "The folder the files are kept in there (Incoming / Received). Empty: named after the sounds. They play on its "
+                 "own output.")
     status.pack(side="left", fill="x", expand=True, padx=6)
     tree.bind("<<TreeviewSelect>>", on_pick)
     for ev in ("<ButtonRelease-1>", "<KeyRelease>"):  # picked by hand: they stay picked when a key is clicked
@@ -956,12 +1150,12 @@ def streamdeck_tab(page, cfg, made, deck=None):
     title_v.trace_add("write", key_changed)
     if "cols" not in sc or not was_dev:
         on_device()
+    onto.trace_add("write", on_onto)
+    on_page.trace_add("write", show_page)
     if deck:  # the page it was on; the first time, the connected deck's own
-        onto.trace_add("write", on_onto)
-        on_page.trace_add("write", show_page)
         on_page.set(sc.get("page", ""))
-        was_on = next((x for x in profiles()[1:] if deck["folder"](x).name == sc.get("onto")), None)
-        onto.set(was_on or (profiles()[1:] or [NEW])[0] if "onto" in sc and sc["onto"] or "onto" not in sc and
+        was_on = next((x for x in there() if deck["folder"](x).name == sc.get("onto")), None)
+        onto.set(was_on or (there() or [NEW])[0] if "onto" in sc and sc["onto"] or "onto" not in sc and
                  k["device"].get().startswith("[connected]") else NEW)
         deck["listeners"].append(lambda: show_page())
         page.bind("<Map>", lambda e: look())  # what Stream Deck changed while another page was looked at
@@ -975,10 +1169,15 @@ def streamdeck_tab(page, cfg, made, deck=None):
         show()
         return new
     save.put, save.sounds, save.install, save.picked = put, sounds, install, picked
-    save.view = {"grid": kgrid, "device": k["device"], "onto": onto, "page": on_page, "kind": kind_v, "title": title_v, "per": per,
+    def link(hub):
+        st["hub"] = hub
+        hub["listeners"].append(linked)
+        linked()
+    save.link = link
+    save.view = {"grid": kgrid, "device": k["device"], "devices": lambda: [*devices, *far], "folder": kept_v, "saved": sc, "onto": onto, "page": on_page, "kind": kind_v, "title": title_v, "per": per,
                  "set_kind": set_kind_v, "settings": v, "profiles": profiles, "pages": names, "new": NEW,
                  "swap": lambda a, b: swap_keys(one(a), one(b))}
     save.name = lambda: k["profile"].get().strip()  # the profile name Send to Stream Deck would use
-    save.device = lambda: k["device"].get()
+    save.device = lambda: st["local"]
     save.more = lambda: []  # more right-click entries for the sound list (Send to <linked PC>)
     return save

@@ -23,6 +23,7 @@ from .deck import (
     sd_output_choices,
     sd_play,
     sd_plays_like,
+    sd_put,
     sd_random_list,
     sd_set_sound,
     sd_sounds,
@@ -558,6 +559,29 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
             "ready": lambda: bool(st["key"] and cur() and not st["busy"])}
 
 
+def ui_deck_lay(deck, edit, where, lay, play, size):
+    """A soundboard's keys (sd_layout) onto a page of this PC's Stream Deck, where = (profile, page file), as part of an
+    editor change: how many sounds were put (sd_put)."""
+    def inside(a):
+        p = ui_deck_sub(deck, where[0], a)
+        return sd_keypad(edit(p)) if p else None
+    n, made = sd_put(sd_keypad(edit(where[1])), lay, play, *size, inside)
+    for i, pg in made:
+        edit(deck["folder"](where[0]) / "Profiles" / i.upper() / "manifest.json", pg)
+    return n
+
+
+def linked_names(hub):
+    """The linked computers by the name they're listed with: always said to be one (another computer chose its name)."""
+    out = {}
+    for p in hub["peers"]():
+        t, n = f"{p['name']} (linked computer)", 2
+        while t in out:
+            t, n = f"{p['name']} (linked computer) #{n}", n + 1
+        out[t] = p
+    return out
+
+
 def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
     """Which Stream Deck key gets these sounds, of this PC's Stream Decks or (hub) a linked computer's. Put them there does
     it: here as one undo, sent to Stream Deck; there as a proposal, done there the same way. They get the settings of the
@@ -696,12 +720,7 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
         mem.setdefault("prof", deck["current"]()[0])
         offer("This PC", deck, None, {})
         ui_background(root, sd_devices, devices)
-    asks = {}
-    for p in hub["peers"]() if hub else ():  # always said to be a linked one: another computer chose that name
-        t, n = f"{p['name']} (linked computer)", 2
-        while t in asks:
-            t, n = f"{p['name']} (linked computer) #{n}", n + 1
-        asks[t] = (None, p)
+    asks = {t: (None, p) for t, p in linked_names(hub).items()} if hub else {}
     opts.update(asks)
     on.trace_add("write", pick)
     last = next((t for t in asks if str(st["want"]).startswith(f"{t} - ")), None)

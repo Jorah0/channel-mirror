@@ -33,6 +33,7 @@ from .link import (
     link_lan_ip,
     link_noproxy,
     link_private,
+    link_safe_folder,
     link_safe_name,
 )
 from .obs import obs_check
@@ -1111,6 +1112,10 @@ PEER_FILES = {"soundboard": LINK_AUDIO, "import": LINK_AUDIO, "edit": LINK_AUDIO
               "obs": LINK_AUDIO + tuple(e for e in VIDEO_EXT if e in LINK_TYPES) + LINK_IMAGES}
 
 
+# what an empty key becomes -> how it stores its sounds (SD_STORE)
+PEER_NEW = {"key": "Single sound", "folder": "Folder", "random": "Random Action", "multi": "Multi Action"}
+
+
 def link_check_file(path, allowed=None):
     """Refuse (ValueError, naming the file and why) a file whose type isn't allowed here, whose content isn't really
     that type (checked from its first bytes), or that's bigger than its type may be."""
@@ -1120,6 +1125,12 @@ def link_check_file(path, allowed=None):
         raise ValueError(f"{f.name}: {ext or 'no type'} files don't go there")
     with open(f, "rb") as fh:
         head = fh.read(32)
+    if head[:3] == b"ID3" and len(head) >= 10 and LINK_TYPES[ext] in ("mpa", "flac"):  # a tag before the sound: what's behind it counts
+        n = 10 + sum((b & 0x7F) << s for b, s in zip(head[6:10], (21, 14, 7, 0))) + (10 if head[5] & 0x10 else 0)
+        with open(f, "rb") as fh:
+            fh.seek(n)
+            rest = fh.read(65536).lstrip(bytes(1))[:32]
+        head = rest if rest[:3] != b"ID3" else b""  # (one tag only)
     if not LINK_SIGS[LINK_TYPES[ext]](head):
         raise ValueError(f"{f.name}: its content isn't a {ext} file")
     kind = "image" if ext in LINK_IMAGES else "audio" if ext in AUDIO_EXT else "video"
@@ -1198,6 +1209,13 @@ def peer_proposal(target, spec, n):
             raise ValueError("A key in the proposal has no files")
         return [file(i) for i in x]
 
+    def sound(s, *more):  # how a soundboard's sound plays
+        only(s, "title", "mode", "fade", "fade_len", "volume", *more)
+        if s.get("mode", SD_MODES[0]) not in SD_MODES or s.get("fade", SD_FADES[0]) not in SD_FADES:
+            raise ValueError("Unknown playback setting in the proposal")
+        return {"title": text(s.get("title", ""), 60), "mode": s.get("mode", SD_MODES[0]), "fade": s.get("fade", SD_FADES[0]),
+                "fade_len": num(s.get("fade_len", 1), 0, 60), "volume": num(s.get("volume", 100), 0, 100)}
+
     def done(out):
         if len(used) != n and target in ("edit", "soundboard"):
             raise ValueError("Files came that the proposal doesn't use")
@@ -1255,26 +1273,22 @@ def peer_proposal(target, spec, n):
             raise ValueError("No sounds in the proposal")
         out = []
         for s in snd:
-            only(s, "file", "key", "title", "mode", "fade", "fade_len", "volume")
-            if s.get("mode", SD_MODES[0]) not in SD_MODES or s.get("fade", SD_FADES[0]) not in SD_FADES:
-                raise ValueError("Unknown playback setting in the proposal")
-            out.append({"file": file(s.get("file")), "key": key(s["key"]) if s.get("key") else "",
-                        "title": text(s.get("title", ""), 60), "mode": s.get("mode", SD_MODES[0]),
-                        "fade": s.get("fade", SD_FADES[0]), "fade_len": num(s.get("fade_len", 1), 0, 60),
-                        "volume": num(s.get("volume", 100), 0, 100)})
+            set_ = sound(s, "file", "key")
+            out.append({"file": file(s.get("file")), "key": key(s["key"]) if s.get("key") else "", **set_})
         if "name" in spec and spec.get("install") is not True:
             raise ValueError("A profile name only comes with installing it")
         if not flag(spec.get("install", False)):
             return done({"sounds": out})
         return done({"sounds": out, "install": True, "name": text(spec.get("name") or "Soundboard", 60, False, False)})
     # edit: changes to keys on one profile there
-    ops = only(spec, "profile", "ops").get("ops")
+    ops = only(spec, "profile", "ops", "folder").get("ops")
     if not isinstance(ops, list) or not 0 < len(ops) <= 500:
         raise ValueError("No changes in the proposal")
     out = []
     fields = {"sounds": ("files", "title"), "title": ("title",), "clear": (), "put": ("action", "pages", "sounds", "icons"),
-              "add": ("files", "title", "new", "swap", "mark")}
-    if any(isinstance(o, dict) and o.get("op") == "add" for o in ops) and len(ops) > 1:
+              "add": ("files", "title", "new", "swap", "mark", "play")}
+    adds = [o for o in ops if isinstance(o, dict) and o.get("op") == "add"]
+    if adds and len(ops) > 1 and (len(adds) < len(ops) or any("play" not in o for o in adds)):
         raise ValueError("Sounds added to a key come on its own")
     for o in ops:
         if not isinstance(o, dict) or o.get("op") not in fields:
@@ -1285,11 +1299,17 @@ def peer_proposal(target, spec, n):
         if o["op"] == "sounds":
             c.update(files=files(o.get("files")), title=text(o.get("title", ""), 60))
         elif o["op"] == "add":  # sounds onto a key, whatever it is there (sd_bind) - while it's the one that was seen
-            if o.get("new") not in ("key", "folder", "random") or not isinstance(o.get("mark"), str) or not re.fullmatch(
-                    r"([0-9a-f]{16})?", o["mark"]):
+            board = "play" in o  # a soundboard's key: how it's stored, and each sound as it's set there
+            if o.get("new") not in (tuple(PEER_NEW) if board else ("key", "folder", "random")) or not isinstance(
+                    o.get("mark"), str) or not re.fullmatch(r"([0-9a-f]{16})?", o["mark"]):
                 raise ValueError("A key in the proposal isn't a key")
-            c.update(files=files(o.get("files")), title=text(o.get("title", ""), 20), new=o["new"], swap=flag(o.get("swap")),
-                     mark=o["mark"])
+            c.update(files=files(o.get("files")), title=text(o.get("title", ""), 60 if board else 20), new=o["new"],
+                     swap=flag(o.get("swap")), mark=o["mark"])
+            if board:
+                if not isinstance(o["play"], list) or len(o["play"]) != len(c["files"]) or c["swap"] or (
+                        c["new"] == "key" and len(c["files"]) > 1):
+                    raise ValueError("A key in the proposal isn't a soundboard's key")
+                c["play"] = [sound(s) for s in o["play"]]
         elif o["op"] == "title":
             c["title"] = text(o.get("title"), 60)
         elif o["op"] == "put":  # a whole key copied from the other PC (Key mover): sounds, icons, folder pages
@@ -1325,7 +1345,12 @@ def peer_proposal(target, spec, n):
             c.update(action=a, pages=pl, kinds=sorted(kinds), sounds=[file(i) for i in snd],
                      icons={icon(r): file(i) for r, i in icons.items()})
         out.append(c)
-    return done({"profile": text(spec.get("profile"), 200, False), "ops": out})
+    if adds and (len({(o["page"], o["page_name"]) for o in out}) > 1 or len({o["key"] for o in out}) < len(out)):
+        raise ValueError("A soundboard's keys are on one page, each of them once")
+    if "folder" in spec and not adds:
+        raise ValueError("A folder to keep them in only comes with sounds for keys")
+    return done({"profile": text(spec.get("profile"), 200, False), "ops": out, **(
+        {"folder": text(spec["folder"], 60, False, False)} if "folder" in spec else {})})
 
 
 def peer_summary(target, spec, files):
@@ -1335,6 +1360,8 @@ def peer_summary(target, spec, files):
         ops = spec["ops"]
         where = list(dict.fromkeys(o["page_name"] for o in ops))
         out = [f"{len({(o['page'], o['key']) for o in ops})} key(s) on {spec['profile']}, {', '.join(where)}:"]
+        if spec.get("folder"):
+            out.append(f"  (the files are kept in Incoming / Received / {link_safe_folder(spec['folder'])} on this PC)")
         for o in ops:
             c, r = (int(x) + 1 for x in o["key"].split(","))
             k = f"  {o['page_name'] + ' ' if len(where) > 1 else ''}key {c},{r}: "
@@ -1347,10 +1374,11 @@ def peer_summary(target, spec, files):
             elif o["op"] == "add":
                 fs = [names[i] for i in o["files"]]
                 what = f"{len(fs)} sound(s) ({', '.join(fs[:4])}{' ...' if len(fs) > 4 else ''})"
-                each = {"key": "a key each", "folder": f"in a new folder '{o['title']}'", "random": f"a new randomizer "
-                        f"'{o['title']}'"}[o["new"]]
+                each = {"key": f"a key '{o['title']}'" if "play" in o else "a key each", "folder": f"in a new folder '{o['title']}'",
+                        "random": f"a new randomizer '{o['title']}'", "multi": f"a new Multi Action '{o['title']}'"}[o["new"]]
                 out.append(k + (f"{what} played instead of its sound" if o["swap"] else
-                                f"{what} added to it (if it's empty: {each}), with the settings of the sounds there"))
+                                f"{what} added to it (if it's empty: {each}), with the settings " + (
+                                    "they're sent with" if "play" in o else "of the sounds there")))
             elif o["op"] == "put":
                 fp = (f", {len(o['pages'])} folder page(s)" if o["pages"] else "") + (
                     f", {len(o['icons'])} icon(s)" if o["icons"] else "")
@@ -1441,9 +1469,12 @@ def peer_mark(key):
 
 def peer_deck(listing):
     """A linked computer's Stream Deck (what it answered to browse) the way the key window reads this PC's: {"profiles",
-    "pages", "keys", "grid", "device"}, and "devices" = its Stream Decks. ValueError: it's too old to say what its keys are."""
+    "pages", "keys", "grid", "device"}, "devices" = its Stream Decks and "sets" = it takes a soundboard's keys. ValueError:
+    it's too old to say what its keys are."""
     import re
     some = lambda x, kind: x if isinstance(x, kind) else kind()
+    if len(some(listing.get("deck"), list)) > 2000:
+        raise ValueError("It has too many profiles to show here")
     profs = {p["profile"]: p for p in some(listing.get("deck"), list) if isinstance(p, dict)
              and p.get("profile") and isinstance(p["profile"], str)}
     pages = {lb: [pg for pg in some(p.get("pages"), list) if isinstance(pg, dict)] for lb, p in profs.items()}
@@ -1473,12 +1504,12 @@ def peer_deck(listing):
     for lb in pages:
         for i in range(len(pages[lb])):
             keys((lb, i))  # (an older one: said now, not at a click)
-            if sum(map(len, read.values())) > 20000:
+            if sum(len(x) + 1 for x in read.values()) > 20000:
                 raise ValueError("It has too many keys to show here")
     return {"profiles": lambda: list(profs), "keys": keys, "grid": grid,
             "pages": lambda lb: [(str(pg.get("name", "")), (lb, i)) for i, pg in enumerate(pages[lb])],
-            "device": lambda lb: str(profs[lb].get("device", "")),
-            "devices": [peer_name(d["name"]) for d in some(listing.get("devices"), list) if isinstance(d, dict) and d.get("name")]}
+            "device": lambda lb: str(profs[lb].get("device", "")), "sets": listing.get("sets") is True,
+            "devices": [peer_name(d["name"]) for d in some(listing.get("devices"), list) if isinstance(d, dict) and d.get("name")][:16]}
 
 
 def link_token():

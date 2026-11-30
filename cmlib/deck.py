@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 from .core import FFMPEG_DIR, NO_WINDOW
-from .mirror import clean_name, probe, sound_name, sounds_name
+from .mirror import SAFE_FORMATS, clean_name, probe, sound_name, sounds_name
 
 
 # --- Stream Deck soundboard: sounds -> Play Audio actions in an importable .streamDeckProfile ---
@@ -430,12 +430,12 @@ def sd_set_levels(levels):
 _SD_HEARD = {}
 
 
-def sd_voiced(path, ch=0, sr=16000, fr=640):
+def sd_voiced(path, ch=0, sr=16000, fr=640, safe=False):
     """Does it sound like a voice? Speech is voiced (a pitch, 70-400 Hz) for much of the time and that pitch moves.
     ponytail: two thresholds fitted on a labelled soundboard library; on clips it wasn't fitted on it splits voice
     from effect 70-80% right (misses: growls/grunts heard as effects, ringing hits/howls heard as voice). A misread
     costs 4 dB, which Check levels shows and a fixed preset overrides. Upgrade path: a trained classifier."""
-    proc = subprocess.run(["ffmpeg", "-v", "error", "-t", "30", "-i", str(path), "-map", "0:a:0", "-af",
+    proc = subprocess.run(["ffmpeg", "-v", "error", *(SAFE_FORMATS if safe else []), "-t", "30", "-i", str(path), "-map", "0:a:0", "-af",
                            f"pan=mono|c0=c{ch}", "-ar", str(sr), "-f", "f32le", "-acodec", "pcm_f32le", "-"],
                           capture_output=True, creationflags=NO_WINDOW)
     x = np.frombuffer(proc.stdout, "<f4").astype(np.float64)
@@ -469,10 +469,10 @@ def sd_listen(path, most=None):
     key = (str(p), p.stat().st_mtime_ns, most)
     if key in _SD_HEARD:
         return _SD_HEARD[key]
-    info = probe(p)
+    info = probe(p, safe=bool(most))
     n, sr = int(info["channels"]), int(info["sample_rate"])
     blk = max(sr // 50, 1)  # 20 ms
-    proc = subprocess.Popen(["ffmpeg", "-v", "error", *(["-t", str(most)] if most else []), "-i", str(p), "-map", "0:a:0", "-f", "f32le", "-acodec",
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", *([*SAFE_FORMATS, "-t", str(most)] if most else []), "-i", str(p), "-map", "0:a:0", "-f", "f32le", "-acodec",
                              "pcm_f32le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
     ms, top = [], 0.0
     stop = threading.Timer(60, proc.kill)
@@ -505,7 +505,7 @@ def sd_listen(path, most=None):
         act &= edb > 10 * np.log10(e[act].mean()) - 20  # gate out tails 20 dB under the body of the sound
         level = float(10 * np.log10(e[act].mean()))
     secs = len(e) * blk / sr
-    kind = "music / ambience" if secs >= 30 else "voice" if level is not None and sd_voiced(p, ch) else "effect"
+    kind = "music / ambience" if secs >= 30 else "voice" if level is not None and sd_voiced(p, ch, safe=bool(most)) else "effect"
     _SD_HEARD[key] = {"level": level, "peak": float(20 * np.log10(max(top, 1e-9))), "secs": secs, "kind": kind}
     return _SD_HEARD[key]
 
@@ -527,12 +527,14 @@ def sd_from(path):
 def sd_comes_from(path):
     """The file a louder copy was made from, there or not ("" = can't be told); any other file: itself."""
     p = Path(path)
-    if os.path.normcase(p.parent.parent) != os.path.normcase(SD_LOUD):
-        return str(path)
-    try:
-        return str(json.loads((p.parent / "from.json").read_text(encoding="utf-8"))["src"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return ""
+    for _ in range(50):  # (a copy of a copy, when the first one's original was gone)
+        if os.path.normcase(p.parent.parent) != os.path.normcase(SD_LOUD):
+            return str(p)
+        try:
+            p = Path(json.loads((p.parent / "from.json").read_text(encoding="utf-8"))["src"])
+        except (OSError, ValueError, KeyError, TypeError):
+            break
+    return ""
 
 
 def sd_original(path):

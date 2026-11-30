@@ -18,6 +18,7 @@ from .link import (
     link_public_network,
     link_register,
     link_registered,
+    link_safe_folder,
     link_send,
     link_unregister,
 )
@@ -219,13 +220,17 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     def out(peer, target, files, spec, then=None):
         """Send the tab's work to a linked computer as a proposal (it waits there to be accepted). More than 200
         files go in batches of up to 200, one after the other, each accepted there on its own. then(ok) once every
-        batch was answered there (ok = all accepted and applied there)."""
+        batch was answered there (ok = all accepted and applied there), or it couldn't be sent."""
+        def not_sent(text):
+            act(peer, text)
+            if then:
+                then(False)
         if not peer_days_left(peer):
-            return act(peer, "the link has expired - link it again in the Linked computers tab")
+            return not_sent("the link has expired - link it again in the Linked computers tab")
         try:
             parts = peer_batches(target, spec, files)
         except ValueError as e:
-            return act(peer, f"not sent: {e}")
+            return not_sent(f"not sent: {e}")
         bids, n, port = [secrets.token_hex(8) for _ in parts], len(parts), my_port()
         hub["sent"].update({b: peer["id"] for b in bids})
         if then:
@@ -242,7 +247,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
 
         def done(r):
             if isinstance(r, Exception):
-                act(peer, f"not sent: {r}")
+                if [hub["wait"].pop(b) for b in bids if b in hub["wait"]] or not then:  # (else it was answered all the same)
+                    not_sent(f"not sent: {r}")
             elif any(b in hub["sent"] for b in bids):  # (else answered already: that stays shown)
                 act(peer, f"sent{each} - waiting for someone to accept it on {peer['name']}")
         run(work, done)
@@ -682,9 +688,10 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             save()
             status.config(text=f"{p['name']} unlinked this PC.")
 
-    def keep_files(files):
-        """Received copies moved to Incoming\\Received (keys play them from there)."""
-        stamp = LINK_INBOX / "Received" / time.strftime("%Y-%m-%d %H-%M-%S")
+    def keep_files(files, folder=""):
+        """Received copies moved to Incoming\\Received (keys play them from there), into a folder of that name there (else
+        the time's); what's in it is never written over."""
+        stamp = LINK_INBOX / "Received" / (link_safe_folder(folder) if folder else time.strftime("%Y-%m-%d %H-%M-%S"))
         placed = []
         for f in map(Path, files):
             if f.is_relative_to(LINK_INBOX / "pending"):
@@ -696,6 +703,16 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                 f = dst
             placed.append(f)
         return placed
+
+    def drop(files):
+        """Kept files nobody here asked for: gone again, with their folder when there's nothing else in it."""
+        for f in map(Path, files):
+            f.unlink(missing_ok=True)
+        for d in {Path(f).parent for f in files}:
+            try:
+                d.rmdir()
+            except OSError:
+                pass
 
     def arrived_peer(x):
         """A linked computer's proposal: shown, then handed to its tab (accepted) or deleted (declined); either way
@@ -716,7 +733,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         def asked():
             lines = peer_summary(x["target"], x["spec"], x["files"])
             try:
-                lines += provide["here"](x["target"], x["spec"]) if "here" in provide else []  # what exactly, here
+                lines[1:1] = provide["here"](x["target"], x["spec"]) if "here" in provide else []  # what exactly, here: first
             except Exception:  # (what's wrong with it is said when it's applied)
                 pass
             return ui_proposal(page, f"From {name} (linked computer) - for {where}", lines)
@@ -724,7 +741,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         n, size = n + len(x["files"]), size + sum(Path(f).stat().st_size for f in x["files"] if Path(f).is_file())
         direct = x["files"] and p and (
             x["target"] == "vts" and p.get("bg") is True and "room" in provide and provide["room"](x["files"])
-            or adds and not op["swap"] and unasked() and n <= PEER_ADDS and size <= PEER_BYTES
+            or adds and not any(o["swap"] for o in x["spec"]["ops"]) and unasked() and n <= PEER_ADDS and size <= PEER_BYTES
             and time.monotonic() - last >= PEER_GAP and p["id"] not in st["hearing"])
         spec = dict(x["spec"], direct=True) if direct else x["spec"]
         ok = direct or asked()
@@ -732,6 +749,9 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         kept = []
 
         def done(ok, why):
+            if st["server"]:
+                with st["server"].lock:
+                    st["server"].reads.clear()  # what it's shown of this PC next isn't from before this
             act(p, f"{'put in' if ok and direct else 'accepted' if ok else 'declined'} here ({where})" + (
                 f" - {why}" if not ok and why else ""))
             if p:
@@ -744,8 +764,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                 status.config(text=f"Accepted from {name}: {where}.")
             except Exception as e:
                 status.config(text=f"From {name}: couldn't be applied here: {e}")
-                for f in kept if direct and adds else ():  # nobody here asked for them
-                    Path(f).unlink(missing_ok=True)
+                if direct and adds:
+                    drop(kept)
                 return done(False, "couldn't be applied here: " + (str(e) if isinstance(e, ValueError) else "something went wrong"))
             done(True, "they're in its VTube Studio; it asks there where to bind them" if direct and not adds else
                  said if isinstance(said, str) else "")
@@ -760,7 +780,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         if direct:
             st["adds"][p["id"]] = n, size, time.monotonic()
         try:
-            files = keep_files(x["files"])
+            files = keep_files(x["files"], x["spec"].get("folder", ""))
         except OSError as e:
             status.config(text=f"From {name}: couldn't be kept here: {e}")
             return done(False, "couldn't be kept here")
@@ -776,8 +796,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             sp = spec
             if direct and not unasked():  # what let it through isn't so any more: asked after all
                 if not asked():
-                    for f in files:
-                        Path(f).unlink(missing_ok=True)
+                    drop(files)
                     return done(False, "")
                 sp, direct = x["spec"], False  # (accepted now)
             apply(lambda: deliver("edit", files, dict(sp, heard=None if isinstance(r, Exception) else r), p))

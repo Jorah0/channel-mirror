@@ -58,6 +58,7 @@ from .deck import (
     sd_clone_folders,
     sd_folder_map,
     sd_combine,
+    sd_comes_from,
     sd_devices,
     sd_fill,
     sd_folder,
@@ -135,6 +136,7 @@ from .link import (
     link_private,
     link_register,
     link_registered,
+    link_safe_folder,
     link_safe_name,
     link_send,
     link_to_peer,
@@ -915,6 +917,43 @@ def selftest():
             (q / "moved.wav").rename(soft)
             (f.parent / "from.json").write_text("[1]")
             assert sd_original(str(f)) == (str(f), 0.0) and sd_original("C:/x/y.wav") == ("C:/x/y.wav", 0.0)
+            # a copy of a copy comes from what the first was made from, there or not; in a circle / unreadable: can't be told
+            lo = Path(d) / "louder"
+            notes = {"a" * 12: "C:/secret/rec.wav", "b" * 12: str(lo / ("a" * 12) / "rec.wav"), "c" * 12: str(lo / ("c" * 12) / "rec.wav")}
+            for n, src in notes.items():
+                (lo / n).mkdir()
+                (lo / n / "from.json").write_text(json.dumps({"src": src, "db": 1.0}))
+            from_ = lambda n: sd_comes_from(lo / (n * 12) / "rec.wav")
+            assert Path(from_("a")) == Path(from_("b")) == Path("C:/secret/rec.wav") and from_("c") == from_("d") == "", from_("b")
+            # a file from elsewhere: no absurd rate / channels (it says how much is read at once); only sound formats are opened
+            # for listening, never one that names other files; what's behind an ID3 tag must be sound as well
+            import struct
+            bad, tag = q / "bad.wav", b"ID3\x04\x00\x00\x00\x00\x00\x0a" + bytes(10)
+            for ch, sr in ((8, 2_000_000_000), (200, 48000), (2, 1_000_000)):
+                bad.write_bytes(b"RIFF" + struct.pack("<I", 44) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, ch, sr, sr, 2 * ch, 16)
+                                + b"data" + struct.pack("<I", 2 * ch) + bytes(2 * ch))
+                try:
+                    raise AssertionError(f"took {ch} channels at {sr}: {sd_listen(bad, 60)}")
+                except ValueError:
+                    pass
+            sd_hear([str(bad)])
+            lst = q / "list.m3u8"
+            ts = make("seg.ts", sine.format(0.1, 0.1), "-c:a", "aac")
+            lst.write_text(f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:1.5,\n{Path(ts).name}\n#EXT-X-ENDLIST\n")
+            assert probe(lst)["channels"] == 2 and sd_hear([str(lst)]) == {}, "a playlist's files were opened"
+            assert set(sd_hear([soft, mp3])) == {soft, mp3}
+            for ext, body, good in ((".mp3", b"#EXTM3U\n", False), (".mp3", b"", False), (".mp3", bytes(64) + b"\xff\xfb\x90\x00", True),
+                                    (".mp3", b"\xff\xfb\x90\x00", True), (".flac", b"fLaC", True), (".flac", b"#EXTM3U", False),
+                                    (".wav", b"RIFF" + bytes(4) + b"WAVE", False), (".png", b"\x89PNG\r\n\x1a\n", False),
+                                    (".m4a", bytes(4) + b"ftyp", False), (".ogg", b"OggS", False)):
+                f = q / f"tagged{ext}"
+                f.write_bytes(tag + body)
+                try:
+                    link_check_file(f, LINK_AUDIO)
+                    assert good, (ext, body)
+                except ValueError:
+                    assert not good, (ext, body)
+            assert link_check_file(mp3, LINK_AUDIO)
             # not wanted (My OBS levels): only the volume, as it was before
             assert sd_set_levels({"louder": False})["louder"] is False
             r, = tune(mp3)
@@ -1526,6 +1565,11 @@ def selftest():
             except ValueError:
                 pass
         assert link_safe_name("CON.mp3") == "_CON.mp3" and link_safe_name("lpt1.wav") == "_lpt1.wav"
+        # a folder's name: never a way out of the folder it's in, never one Windows can't make
+        for name, safe in (("My clips 2", "My clips 2"), ("..", "__"), ("a/../b", "a____b"), ("con", "_con"), (" x ", "x"), ("a.", "a_"),
+                           ("COM1", "_COM1"), ("C:\\x", "C__x"), ("", "Sounds"), (" ", "Sounds"), ("con .x", "con _x")):
+            assert link_safe_folder(name) == safe, (name, link_safe_folder(name))
+        assert len(link_safe_folder("x" * 500)) <= 60 and not link_safe_folder("y" * 59 + " z").endswith(" ")
         assert link_args(["channelmirror://open?to=vts&file=C:/a.png", "--uninstall", "--quiet", "x.mp3"]) == \
             "channelmirror://open?to=vts&file=C:/a.png" and link_args(["--install"]) is None
         test_key = r"Software\Classes\channelmirror-selftest"
@@ -1972,6 +2016,47 @@ def selftest():
                     raise AssertionError(f"took {more}")
                 except ValueError:
                     pass
+            # a soundboard's keys: several at once, each sound with the settings it comes with, kept in a folder named there
+            play = {"title": "One", "mode": SD_MODES[1], "fade": SD_FADES[0], "fade_len": 2, "volume": 40}
+            board_ = {"profile": "Main", "folder": "My clips", "ops": [
+                dict(op, play=[play, dict(play, title="")], new="multi", title="M" * 60),
+                dict(op, key="3,0", files=[2], play=[play], mark="")]}
+            assert peer_proposal("edit", board_, 3) == board_
+            lines = " | ".join(peer_summary("edit", peer_proposal("edit", board_, 3), [f"C:/x/{n}.wav" for n in ("one", "two", "three")]))
+            assert all(x in lines for x in ("key 3,1", "key 4,1", "two.wav", "three.wav", "My clips", "Multi Action", "2 key(s)")), lines
+            assert "C:/x" not in lines and "settings of the sounds there" not in lines, lines
+            for more in ({"play": [play]}, {"play": []}, {"play": "x"}, {"play": [play, 5]}, {"play": [play, dict(play, mode="Explode")]},
+                         {"play": [play, dict(play, volume=101)]}, {"play": [play, dict(play, volume=True)]}, {"play": [play, dict(play, fade="x")]},
+                         {"play": [play, dict(play, fade_len=61)]}, {"play": [play, dict(play, path="C:/x")]},
+                         {"play": [play, dict(play, title="a\nb")]}, {"new": "key"}, {"swap": True}, {"title": "x" * 61}, {"key": "3,0"},
+                         {"page": 1}, {"page_name": "Page 2"}, {"play": None}):
+                try:
+                    peer_proposal("edit", dict(board_, ops=[{**board_["ops"][0], **more}, board_["ops"][1]]), 3)
+                    raise AssertionError(f"took {more}")
+                except ValueError:
+                    pass
+            for ops in ([{k: v for k, v in board_["ops"][0].items() if k != "play"}, board_["ops"][1]], [dict(op, new="multi", files=[0, 1, 2])],
+                        [dict(board_["ops"][0], files=[0, 1, 2], play=[play] * 3), {"op": "clear", "page": 0, "page_name": "Page 1", "key": "1,0"}]):
+                try:
+                    peer_proposal("edit", {"profile": "Main", "ops": ops}, 3)
+                    raise AssertionError(f"took {ops}")
+                except ValueError:
+                    pass
+            for name in ("", " ", "a/b", "..\\x", "C:x", "x" * 61, "a\nb", 5, None, ["x"]):
+                try:
+                    peer_proposal("edit", dict(board_, folder=name), 3)
+                    raise AssertionError(f"took the folder {name!r}")
+                except ValueError:
+                    pass
+            try:  # a folder comes with sounds only
+                peer_proposal("edit", {"profile": "Main", "folder": "x", "ops": [{"op": "clear", "page": 0, "page_name": "P", "key": "0,0"}]}, 0)
+                raise AssertionError("took a folder with no sounds to keep in it")
+            except ValueError:
+                pass
+            big = dict(board_, ops=[dict(op, key=f"{i},0", files=list(range(i * 90, i * 90 + 90)), play=[play] * 90, new="folder") for i in range(5)])
+            parts = peer_batches("edit", big, [Path(f"{i}.wav") for i in range(450)])  # (more than 200: whole keys, in batches)
+            assert [len(f) for f, _ in parts] == [180, 180, 90] and all(peer_proposal("edit", s, len(f))["folder"] == "My clips" for f, s in parts)
+            assert peer_deck({"deck": [], "sets": True})["sets"] is True and not peer_deck({"deck": []})["sets"]
             # its Stream Deck, as the key window here reads one; whatever it answers
             rnd = peer_key(sd_wrap("Random Action", "Hype", [sd_play("C:/secret/a.wav", "A"), sd_play("C:/secret/b.wav", "B")]))
             dk = peer_deck({"devices": [{"name": "XL"}], "deck": [{"profile": "Main", "device": "XL", "grid": [8, 4], "pages": [
@@ -2010,6 +2095,16 @@ def selftest():
                 raise AssertionError("took 25600 keys")
             except ValueError as e:
                 assert "too many" in str(e), e
+            # its Stream Decks: as many as a list can show; profiles or pages without end (keys or none): refused
+            lots = peer_deck({"deck": [], "devices": [{"name": f"d{i}"} for i in range(100000)]})
+            assert len(lots["devices"]) <= 16, len(lots["devices"])
+            for flood in ([{"profile": f"P{i}", "pages": []} for i in range(100000)],
+                          [{"profile": "P", "pages": [{"name": "Q", "keys": {}} for _ in range(100000)]}]):
+                try:
+                    peer_deck({"deck": flood})
+                    raise AssertionError("took 100000 profiles / pages")
+                except ValueError as e:
+                    assert "too many" in str(e), e
             try:
                 peer_deck({"deck": [{"profile": "Main", "pages": [{"name": "Page 1", "keys": {"0,0": {"title": "x", "kind": "Sound"}}}]}]})
                 raise AssertionError("an older Channel Mirror's answer was taken")

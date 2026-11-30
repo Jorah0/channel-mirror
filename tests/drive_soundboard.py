@@ -247,8 +247,57 @@ assert [s["Settings"]["volume"] for s in cm.sd_sounds(k["2,0"])] == [25, 25, 100
 app.button("Undo", page).invoke()
 deck["save"](auto=True)
 assert app.wait(lambda: not deck["saving"](), 10) and keys() == KEYS
+assert inside(KEYS["1,0"]) == ["in folder"], "Undo takes back what went inside a folder too"
 ok("in use")
 print("onto keys in use: added; anything else refused ok")
+
+# several at once onto one key that's there: all of them, whatever kind it is
+clear()
+add("a1", "a2", "a3")
+for pos, uid in (("2,0", cm.SD_KINDS["Random Action"]), ("1,0", cm.SD_FOLDER), ("3,0", cm.SD_KINDS["Random Action"])):
+    pick("A1", "A2", "A3")
+    click(pos)
+    app.button("Picked sounds here", page).invoke()
+    assert text(pos).endswith("+3 to add") and "make it" not in status.cget("text"), (text(pos), status.cget("text"))
+    send()
+    ok("several onto", pos)
+    k = keys()[pos]
+    assert k["UUID"] == uid and (inside(k) if pos == "1,0" else files(k))[-3:] == ["a1", "a2", "a3"], (pos, files(k), pos == "1,0" and inside(k))
+    app.button("Undo", page).invoke()
+    deck["save"](auto=True)
+    assert app.wait(lambda: not deck["saving"](), 10) and keys() == KEYS
+# what was sent inside a folder, and on a page the editor hasn't shown: each Undo takes one send back, also two in a row
+# without sending between; then it's sent and gone from Stream Deck's own files too; Redo brings it back
+clear()
+add("u1", "u2")
+pick("U1")
+click("1,0")
+app.button("Picked sounds here", page).invoke()
+send()
+V["page"].set("Page 2")
+app.pump(0.05)
+pick("U2")
+click("0,0")
+app.button("Picked sounds here", page).invoke()
+send()
+assert files(keys(pg2)["0,0"]) == ["u2"] and inside(KEYS["1,0"]) == ["in folder", "u1"] and not deck["pending"]()
+for _ in range(2):
+    app.button("Undo", page).invoke()
+assert not keys(pg2) and inside(KEYS["1,0"]) == ["in folder"] and len(deck["pending"]()) == 2, (keys(pg2), inside(KEYS["1,0"]), deck["pending"]())
+deck["save"](auto=True)
+assert app.wait(lambda: not deck["saving"](), 10) and not deck["pending"]()
+assert "u1" not in fpg.read_text() and "u2" not in pg2.read_text() and "in folder" in fpg.read_text()
+redo = app.tab("Stream Deck editor") and next(b for b in walk(app.nb.nametowidget(app.nb.select())) if isinstance(b, ttk.Button) and b.cget("text") == "Redo")
+redo.invoke()
+assert inside(KEYS["1,0"]) == ["in folder", "u1"] and not keys(pg2)
+app.button("Undo", page).invoke()
+app.tab("Stream Deck soundboard")
+app.pump(0.2)
+V["page"].set("Page 1")
+assert keys() == KEYS and not deck["pending"]()
+ok("undo across pages")
+clear()
+print("several sounds at once onto a key in use; Undo takes back what was sent in folders and on other pages ok")
 
 # 4. keys that are there: another action, another name (one change each), edited, moved, cleared, a folder opened and left
 click("2,0")

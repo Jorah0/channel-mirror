@@ -117,6 +117,7 @@ def sd_editor_tab(page, cfg, made=()):
     labels_ = sorted(profs, key=by_name)
     edits = {}  # page manifest path -> edited json (unsaved)
     base = {}  # ... -> as it was read or last sent: what differs from it in the edits was changed here
+    read = set()  # ... read from Stream Deck (not made here)
     blobs = {}  # icon file -> bytes, copied with keys; written with the next send
     listeners, hooks = [], {}  # other tabs redrawn after each change; hooks["import"] opens the import tab
     st = {"pages": [], "named": [], "idx": None, "page": None, "sel": [], "back": []}
@@ -468,6 +469,7 @@ def sd_editor_tab(page, cfg, made=()):
         if p not in edits:
             edits[p] = disk(p) or {}
             base[p] = copy.deepcopy(edits[p])
+            read.add(p)
         return edits[p]
 
     def rebase(p, now):
@@ -501,6 +503,10 @@ def sd_editor_tab(page, cfg, made=()):
 
     def commit(before, msg):
         """Record an edit for undo and show it."""
+        for p in read & edits.keys():  # read since an earlier change (or by this one): it was like that then, so Undo takes it
+            for e in (before[0], *(e for e, _ in hist["undo"])):  # back there too, also once it's sent
+                if p not in e:  # (copied only then: this is done for each edit)
+                    e[p] = copy.deepcopy(before[0].get(p) or base[p])
         hist["undo"].append(before)
         del hist["undo"][:-60]
         hist["redo"].clear()

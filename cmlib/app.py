@@ -25,6 +25,7 @@ from .mirror import (
     plan_jobs,
     route,
     sound_name,
+    sounds_name,
     split_points,
     to_wav,
 )
@@ -33,6 +34,7 @@ from .vts import VTS_EXT, vts_models
 from .link import LINK_EXT, LINK_INBOX, LINK_TO_PEER, link_args, link_safe_name, link_to_peer
 from .peers import (
     LINK_AUDIO,
+    PEER_NEW,
     library_files,
     library_items,
     link_check_file,
@@ -56,7 +58,7 @@ from .ui_link import (
     ui_send_linked,
     ui_send_menu,
 )
-from .dialogs import ui_deck_groups, ui_deck_put, ui_put_sounds
+from .dialogs import ui_deck_groups, ui_deck_lay, ui_deck_put, ui_put_sounds
 from .tab_import import import_tab
 from .tab_mover import mover_tab
 from .tab_recorder import recorder_tab
@@ -73,7 +75,7 @@ from .tab_remote import remote_tab
 
 # the main window's pages, in the notebook's order (its tab names, which settings and tests use): one line each
 PAGES = (("Channel Mirror", "Route one audio channel to both sides, left or right, in any audio or video file."),
-         ("Stream Deck soundboard", "Sound files onto Stream Deck keys: on a page you have, or a new profile."),
+         ("Stream Deck soundboard", "Sound files onto Stream Deck keys: a page you have, a linked computer's, or a new profile."),
          ("Stream Deck editor", "Edit the profiles already in the Stream Deck app: keys, sounds, folders and pages."),
          ("Import to folders", "Give many sounds a key each, in Stream Deck folders, in one go."),
          ("Key mover", "Copy or move keys of any kind between pages, profiles and devices."),
@@ -244,12 +246,22 @@ def gui():
                 raise ValueError(f"key {o['key']} isn't on that Stream Deck")
 
         if spec["ops"][0]["op"] == "add":
-            at, n = add_at(spec), []
-            if peer_mark(at[3] and shown_to(peer["id"] if peer else "")(at[3])) != spec["ops"][0]["mark"]:
-                raise ValueError("that key changed since it was picked - look again")
-            acts = [sd_play(f, sound_name(f)) for f in files]
-            editor["change"](lambda edit: n.append(ui_deck_put(editor, edit, acts, at, spec.get("heard"))),
-                             f"{len(files)} sound(s) on a key of {label} from {peer['name'] if peer else 'a linked PC'}")
+            see, n, ops = shown_to(peer["id"] if peer else ""), [], spec["ops"]
+            for o in ops:
+                at = add_at(spec, o)
+                if peer_mark(at[3] and see(at[3])) != o["mark"]:
+                    raise ValueError(f"key {spot(o)} changed since it was picked - look again")
+            if "play" in ops[0]:  # its soundboard's keys: stored and set as they are there
+                lay = {tuple(map(int, o["key"].split(","))): (PEER_NEW[o["new"]], o["title"].strip() or sounds_name(
+                    [files[i] for i in o["files"]], more=True), [(files[i], s) for i, s in zip(o["files"], o["play"])]) for o in ops}
+                put = lambda edit: ui_deck_lay(editor, edit, at, lay, lambda x: sd_play(
+                    x[0], x[1]["title"].strip() or sound_name(x[0]), x[1]["mode"], x[1]["fade"], x[1]["fade_len"], x[1]["volume"]),
+                    editor["grid"](label))
+            else:
+                acts = [sd_play(f, sound_name(f)) for f in files]
+                put = lambda edit: ui_deck_put(editor, edit, acts, at, spec.get("heard"))
+            editor["change"](lambda edit: n.append(put(edit)), f"{len(files)} sound(s) on {len(ops)} key(s) of {label} from "
+                             f"{peer['name'] if peer else 'a linked PC'}")
             if not spec.get("direct"):  # nobody asked for anything to be shown
                 nb.select(ed_page)
             editor["save"](auto=True)
@@ -272,16 +284,20 @@ def gui():
         nb.select(ed_page)
         editor["save"](auto=True)  # to Stream Deck here: it closes and reopens (started if it wasn't), backup first
 
-    def add_at(spec):
+    def spot(o):
+        return ",".join(str(int(x) + 1) for x in o["key"].split(","))
+
+    def add_at(spec, o):
         """Where a linked computer's sounds go here, as ui_deck_put takes it."""
-        o, label = spec["ops"][0], spec["profile"]
+        label = spec["profile"]
         pf = editor["pages"](label)[o["page"]][1]
         return (label, pf, o["key"], copy.deepcopy(editor["keys"](pf).get(o["key"])) or None, o["new"],
                 o["title"].strip()[:20] or "Sounds", o["swap"])  # (its window names it after the sounds)
 
     def unheard(files, spec):
         """The files to listen to (away from the window's thread) before a linked computer's sounds are added here."""
-        return sd_unlike([sd_play(f) for f in files], ui_deck_groups(editor, add_at(spec)))
+        o = spec["ops"][0]
+        return [] if "play" in o else sd_unlike([sd_play(f) for f in files], ui_deck_groups(editor, add_at(spec, o)))
 
     def shown_to(pid):
         """Keys as that linked computer sees them: f(key)."""
@@ -295,7 +311,7 @@ def gui():
 
     def listing(info):
         """What a linked computer sees when it opens this PC's Stream Deck / VTube Studio (names only, no paths)."""
-        out = {"name": peer_name(linker["vars"]["device"].get()), "devices": [], "deck": [], "vts": {}}
+        out = {"name": peer_name(linker["vars"]["device"].get()), "devices": [], "deck": [], "vts": {}, "sets": True}
         key = shown_to(info["peer"])
         if editor:
             out["devices"] = [{"name": k, "model": m, "cols": c, "rows": r, "connected": k.startswith("[connected]")}
@@ -390,12 +406,13 @@ def gui():
                     "you accept - VTube Studio is closed for a moment and reopened if it's running (a backup first)."]
         if target == "edit" and spec["ops"][0]["op"] == "add" and editor and spec["profile"] in editor["profiles"]():
             try:
-                was = add_at(spec)[3]
+                there = [(o, add_at(spec, o)[3]) for o in spec["ops"]]
             except IndexError:  # (said when it's applied)
                 return []
-            return ["Here: that key is " + (f"'{sd_name(was)}' ({sd_kind(was)})." + (
-                " It becomes a randomizer with them." if sd_kind(was) == "Sound" and not spec["ops"][0]["swap"] else "")
-                if was else "empty.")]
+            out = [f"Here: key {spot(o)} is '{sd_name(was)}' ({sd_kind(was)})." + (
+                " It becomes a randomizer with them." if sd_kind(was) == "Sound" and not o["swap"] else "") for o, was in there if was]
+            return out + ([f"Here: {len(there) - len(out)} of the keys {'is' if len(there) - len(out) == 1 else 'are'} empty."]
+                          if len(out) < len(there) else [])
         if target == "soundboard" and spec.get("install"):
             return [f"Here: for the Stream Deck '{sd_save.device()}' (picked in the Stream Deck soundboard tab)."]
         return []
@@ -415,6 +432,7 @@ def gui():
         ("Recorder: send there", lambda pr: jump("recorder", rec_page, pr))]}
     linker = link_tab(link_page, cfg, deliver, provide, home=peers_page)
     hub = linker["hub"]
+    sd_save.link(hub)
     obs = obs_tab(obs_page, cfg, hub, music, lambda: [Path(s["path"]) for s in list(sd_save.sounds)], editor, made, lambda: [
         recorder["vars"]["folder"].get().strip(), out_var.get().strip(), LINK_INBOX,
         vtube["vars"]["assets"].get() and Path(vtube["vars"]["assets"].get()) / "Backgrounds"])

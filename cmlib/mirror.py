@@ -6,13 +6,18 @@ from pathlib import Path
 from .core import AUDIO_EXT, AUDIO_ONLY_EXT, ENCODER_OPTS, FRAMES_PER_READ, NO_WINDOW, VIDEO_EXT, VIDEO_OUT
 
 
-def probe(path):
+# only these are opened for a file from elsewhere: plain sound / video files, nothing that names other files (a playlist)
+SAFE_FORMATS = ["-format_whitelist", "wav,w64,mp3,aac,flac,ogg,mov,aiff,asf,matroska,caf,avi,flv,mpeg"]
+
+
+def probe(path, safe=False):
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-of", "json",
+        ["ffprobe", "-v", "error", *(SAFE_FORMATS if safe else []), "-select_streams", "a:0", "-of", "json",
          "-show_entries", "stream=codec_name,channels,channel_layout,bit_rate,sample_rate", str(path)],
         capture_output=True, text=True, creationflags=NO_WINDOW, timeout=120)
     streams = json.loads(out.stdout or "{}").get("streams")
-    if out.returncode or not streams:
+    if out.returncode or not streams or not (  # (how much is read at once goes by these: nothing absurd)
+            0 < int(streams[0].get("channels") or 0) <= 64 and 0 < int(streams[0].get("sample_rate") or 0) <= 768000):
         raise ValueError(f"No readable audio stream in {Path(path).name}")
     return streams[0]
 

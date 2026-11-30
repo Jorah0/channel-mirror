@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import tkinter as tk
 from pathlib import Path
 
 from tkinter import ttk
@@ -39,7 +40,7 @@ cfg["link"] = {"me": ME, "port": 0, "peers": [{"id": PEER, "name": "Gaming PC", 
 cfg["out_dir"] = str(app.tmp / "outs")
 cfg["sources"], cfg["targets"] = ["Auto (loudest)"], ["both"]
 cm.SETTINGS.write_text(json.dumps(cfg))
-asked, answers, held = [], [], []
+asked, answers, held, real_proposal = [], [], [], cm.ui_proposal
 cm.ui_proposal = lambda parent, title, lines: (asked.append((title, lines)), answers.pop(0) if answers else True)[1]
 real_put = cm.ui_put_sounds
 cm.ui_put_sounds = lambda *a, **k: held.append(real_put(*a, **k)) or held[-1]
@@ -191,7 +192,7 @@ FOLDER = {"title": "Their clips", "kind": "Create Folder", "sounds": [], "uuid":
 RND = {"title": "Their hype", "kind": "Random x3", "sounds": ["x.wav"], "uuid": cm.SD_KINDS["Random Action"]}
 HID = {"title": "(private)", "kind": "Sound", "sounds": [], "uuid": cm.SD_PLAY}
 OPEN = {"title": "Open", "kind": "Open", "sounds": [], "uuid": "com.elgato.streamdeck.system.open"}
-LIST = {"name": "Gaming PC", "devices": [{"name": "[connected] Their XL 8x4"}, {"name": "Their Mini 3x2"}], "deck": [
+LIST = {"name": "Gaming PC", "sets": True, "devices": [{"name": "[connected] Their XL 8x4"}, {"name": "Their Mini 3x2"}], "deck": [
     {"profile": "Stream", "device": "[connected] Their XL 8x4", "grid": [4, 2], "pages": [
         {"name": "Page 1", "keys": {"0,0": OPEN, "1,0": FOLDER, "2,0": RND, "3,0": HID,
             "2,1": {"title": "", "kind": "Sound", "sounds": ["their_laugh_both.wav"], "uuid": cm.SD_PLAY}}}, {"name": "Page 2", "keys": {}}]},
@@ -397,10 +398,12 @@ cancel()
 browse.update(copy.deepcopy(LIST))
 # the window closed while the other computer is being asked: nothing happens
 real_browse = cm.peer_browse
-cm.peer_browse = lambda *a, **k: (time.sleep(0.6), real_browse(*a, **k))[1]
+gate = threading.Event()
+cm.peer_browse = lambda *a, **k: (gate.wait(30), real_browse(*a, **k))[1]
 run(voice)
 assert "Asking" in held[-1]["note"].cget("text"), held[-1]["note"].cget("text")
 win().destroy()
+gate.set()
 app.pump(1.5)
 cm.peer_browse = real_browse
 ok("closed while asking")
@@ -575,6 +578,87 @@ hid = shown("0,1")
 assert hid["title"] == "(private)" and hid["sounds"] == [] and set(hid) == {"title", "kind", "sounds", "uuid"}, hid
 answers[:], asked[:] = [], []
 assert send("hidden key.wav", "0,1")[0] and at("0,1")[-1][0] == "hidden key.wav" and not asked
+# a whole soundboard of keys at once (several keys, each sound as it's set there): one change here, one undo, and the files
+# in the folder it named; straight on from a ticked computer, its settings kept (not those of the sounds there)
+kept = lambda: {f for f in (cm.LINK_INBOX / "Received").rglob("*") if f.is_file()}
+
+
+def op_(pos, files, new="key", title="Set", mark=None, vol=55):
+    return {"op": "add", "page": 0, "page_name": "Page 1", "key": pos, "files": files, "title": title, "new": new, "swap": False,
+            "mark": cm.peer_mark(shown(pos)) if mark is None else mark, "play": [
+                {"title": f"S{i}", "mode": cm.SD_MODES[2], "fade": cm.SD_FADES[0], "fade_len": 1, "volume": vol} for i in files]}
+
+
+def many(*ops, folder="My clips", name="set"):
+    """The other computer's soundboard sends its keys here: the answer it gets (ok, note)."""
+    fs, n = [], len(results)
+    for i in range(sum(len(o["files"]) for o in ops)):
+        fs.append(src / f"{name} {i}.wav")
+        fs[-1].write_bytes(voice.read_bytes())
+    r = as_it(cm.peer_send, fs, "edit", {"profile": label, "ops": list(ops), **({"folder": folder} if folder else {})})
+    assert not isinstance(r, Exception), r
+    assert app.wait(lambda: any(k == "result" for k, _ in results[n:]), 20), (app.errors, lk["status"]())
+    r = next(i for k, i in results[n:] if k == "result")
+    assert app.wait(lambda: not deck["saving"](), 10)
+    app.pump(0.05)
+    return r["ok"], r["note"]
+
+
+start, sent_, was_kept, undo_ = copy.deepcopy(deck["keys"](pg)), len(app.sent), kept(), app.nb.select()
+assert not start.get("2,1") and not start.get("3,1") and cm.SD_KINDS["Multi Action"] == start["3,0"]["UUID"], start.keys()
+listened.clear()
+good, said = many(op_("2,1", [0, 1], "folder", "Sets"), op_("3,1", [2, 3], "multi", "Both"), op_("2,0", [4]), op_("3,0", [5, 6], "random"))
+assert good and not asked and "7 sound" in said and "Sets" not in said and app.nb.select() == undo_, (said, asked)
+now = deck["keys"](pg)
+sub_ = next(p for _, p in deck["pages"](label) if p.parent.name.lower() == now["2,1"]["Settings"]["ProfileUUID"].lower())
+assert now["2,1"]["UUID"] == cm.SD_FOLDER and cm.sd_title(now["2,1"]) == "Sets", now["2,1"]
+assert [at(k, sub_) for k in ("1,0", "2,0")] == [[("set 0.wav", 2, 55)], [("set 1.wav", 2, 55)]], deck["keys"](sub_)
+assert cm.sd_title(deck["keys"](sub_)["1,0"]) == "S0"
+assert now["3,1"]["UUID"] == cm.SD_KINDS["Multi Action"] and at("3,1") == [("set 2.wav", 2, 55), ("set 3.wav", 2, 55)] and cm.sd_title(now["3,1"]) == "Both"
+assert at("2,0")[-1] == ("set 4.wav", 2, 55) and at("3,0")[-2:] == [("set 5.wav", 2, 55), ("set 6.wav", 2, 55)] and not listened
+assert {f.parent for f in kept() - was_kept} == {cm.LINK_INBOX / "Received" / "My clips"} and len(kept() - was_kept) == 7
+assert {Path(s["Settings"]["path"]) for k in ("3,1",) for s in cm.sd_sounds(now[k])} <= kept() and not deck["pending"]()
+assert len(app.sent) == sent_ + 1, "sent to Stream Deck once"
+deck["undo"]()
+assert deck["keys"](pg) == start, "one undo takes all of it back"
+deck["save"](auto=True)
+assert app.wait(lambda: not deck["saving"](), 10)
+# the same folder again: what's in it is never written over; a single sound; no folder named: one by the time
+first = {f: f.read_bytes() for f in kept()}
+voice_was, voice = voice, fx
+good, said = many(op_("2,1", [0]))
+assert good and at("2,1") == [("set 0 (2).wav", 2, 55)] and cm.sd_title(deck["keys"](pg)["2,1"]) == "Set", (said, at("2,1"))
+assert {f: f.read_bytes() for f in first} == first
+good, said = many(op_("3,1", [0]), folder="", name="loose")
+assert good and {f.name for f in kept()} >= {"loose 0.wav"} and not any(f.name == "loose 0.wav" and f.parent.name == "My clips" for f in kept())
+voice = voice_was
+for _ in range(2):
+    deck["undo"]()
+deck["save"](auto=True)
+assert app.wait(lambda: not deck["saving"](), 10) and deck["keys"](pg) == start, deck["keys"](pg).keys()
+# a folder's name is never a way out of Received
+good, said = many(op_("2,1", [0]), folder="..", name="out")
+assert good and [f for f in kept() if f.name == "out 0.wav"][0].parent.parent == cm.LINK_INBOX / "Received", said
+deck["undo"]()
+deck["save"](auto=True)
+assert app.wait(lambda: not deck["saving"](), 10) and not asked
+# any key of it that can't be: none of it is put there, nothing of it is kept, no empty folder left; the answer names the key
+fits = len(free())
+for bad_, says in ((op_("2,0", [1], mark="0" * 16), "3,1"), (op_("3,1", [1], mark="0" * 16), "4,2"), (op_("0,0", [1]), "1,1"),
+                   (op_("1,0", list(range(1, fits + 2)), "folder"), "2,1"), (op_("9,0", [1], mark=""), "isn't on that"),
+                   (op_("3,1", list(range(1, 9)), "folder"), "4,2")):
+    was_, was_kept = [copy.deepcopy(deck["keys"](p)) for p in (pg, fpg)], kept()
+    good, said = many(op_("2,1", [0], title="Never"), bad_, folder="Never", name="never")
+    assert not good and says in said and not asked, (bad_, good, said)
+    assert [deck["keys"](p) for p in (pg, fpg)] == was_ and not deck["pending"](), (bad_, said)
+    assert kept() == was_kept and not (cm.LINK_INBOX / "Received" / "Never").exists(), kept() - was_kept
+# the limits count every file of it
+answers[:], room, cm.PEER_ADDS = [False], cm.PEER_ADDS, 0
+assert not many(op_("2,1", [0, 1], "random"))[0] and len(asked) == 1
+cm.PEER_ADDS = room
+asked.clear()
+ok("a soundboard's keys")
+print("a linked computer's soundboard: several keys at once, its settings, a named folder; all or nothing ok")
 # taken back: asked again
 app.tab("Linked computers")
 may.invoke()
@@ -583,8 +667,278 @@ assert not send("off.wav", "2,0")[0] and len(asked) == 1
 assert json.loads(cm.SETTINGS.read_text())["link"]["peers"][0]["sd"] is False
 ok("ticked")
 print("ticked: straight on, only adding; changed / full / pending / too many / taken back ok")
+# not ticked: a whole soundboard of keys is asked about as well - each key, each sound, the folder, and what's there now
+asked.clear()
+answers[:] = [False]
+was_kept = kept()
+good, said = many(op_("2,1", [0, 1], "folder", "Sets"), op_("2,0", [2]), folder="Asked clips", name="asked")
+lines = "\n".join(asked.pop()[1])
+assert not good and all(x in lines for x in ("key 3,2", "key 3,1", "asked 0.wav", "asked 2.wav", "Asked clips", "'Sets'")), lines
+assert "Here: key 3,1 is 'Hype'" in lines and kept() == was_kept and not (cm.LINK_INBOX / "Received" / "Asked clips").exists(), lines
+answers[:] = [True]
+good, said = many(op_("2,1", [0, 1], "folder", "Sets"), op_("2,0", [2]), folder="Asked clips", name="asked")
+assert good and at("2,0")[-1] == ("asked 2.wav", 2, 55) and cm.sd_title(deck["keys"](pg)["2,1"]) == "Sets"
+assert len(list((cm.LINK_INBOX / "Received" / "Asked clips").iterdir())) == 3 and asked.pop()
+deck["undo"]()
+deck["save"](auto=True)
+assert app.wait(lambda: not deck["saving"](), 10)
+ok("asked")
+
+# the question itself, for very many keys: what's done to the keys in use comes first, all of it can be read, and Accept and
+# Decline are on the screen
+seen = []
+
+
+def look_at():
+    w = next((x for x in app.windows() if x.title() == "From a linked computer"), None)
+    if w:
+        app.pump(0.1)
+        t = next((x for x in walk(w) if isinstance(x, tk.Text)), None)
+        seen.extend((t and t.get("1.0", "end") or "", t and str(t.cget("state")), [x.winfo_rooty() - w.winfo_rooty() + x.winfo_height() for x in (
+            app.button("Accept", w), app.button("Decline", w))], any(isinstance(x, ttk.Scrollbar) for x in walk(w))))
+        app.button("Decline", w).invoke()
+    else:
+        app.root.after(100, look_at)
+
+
+fake, cm.ui_proposal = cm.ui_proposal, real_proposal
+app.root.after(100, look_at)
+good, said = many(*(op_(f"{i % 10},{i // 10}", [i], "multi", "T" * 60, mark="") for i in range(90)), name="many " + "n" * 90)
+cm.ui_proposal = fake
+assert not good and len(seen) == 4, (said, seen)
+lines = seen[0].splitlines()
+assert "Here: key 3,1 is 'Hype'" in "\n".join(lines[:12]) and "many " + "n" * 90 + " 89.wav" in seen[0] and "more" not in lines[-1], lines[:12]
+assert seen[1] == "disabled" and max(seen[2]) < app.root.winfo_screenheight() - 80 and seen[3], seen[1:]
+ok("the question")
+
+# 7. the other way round: the soundboard here, onto a linked computer's keys. Its Stream Decks are in the Device list
+sb = app.api("soundboard")
+V, page = sb.view, app.tab("Stream Deck soundboard")
+tree = next(w for w in walk(page) if isinstance(w, ttk.Treeview))
+said_ = next(x for x in walk(page) if isinstance(x, ttk.Label) and "Status" in str(x.cget("style")))
+sendb = next(x for x in walk(page) if isinstance(x, ttk.Button) and str(x.cget("text")) == "Send to Stream Deck")
+was_dev, was_onto = V["device"].get(), V["onto"].set(V["profiles"]()[-1]) or (V["profiles"]()[-1], V["page"].get())
+assert was_onto[0] in deck["profiles"](), was_onto
+here0, sent_ = copy.deepcopy(deck["keys"](pg)), len(app.sent)
+
+
+def text(pos):
+    return str(V["grid"].tiles[pos].cget("text"))
+
+
+def look_there(text_=LINKED):
+    V["device"].set(text_)
+    assert app.wait(lambda: V["device"].get() == THERE and V["onto"].get() == "Stream", 20), (V["device"].get(), said_.cget("text"))
+    app.pump(0.1)
+
+
+def add_(*names):
+    app.picks.append([src / f"{n}.wav" for n in names])
+    for n in names:
+        (src / f"{n}.wav").write_bytes(voice.read_bytes())
+    app.button("Add files...", page).invoke()
+    app.pump(0.05)
+
+
+def pick_(*names):
+    tree.selection_set([str(i) for i, s in enumerate(sb.sounds) if s["title"] in names])
+    tree.event_generate("<ButtonRelease-1>", x=1, y=1)  # (by hand)
+    app.pump(0.05)
+
+
+def mapped():
+    return {s["title"]: s["key"] for s in sb.sounds if s["key"]}
+
+
+def sent_there():
+    sendb.invoke()
+    assert app.wait(lambda: batches, 20), (said_.cget("text"), hub["activity"].get(PEER), app.boxes)
+    app.pump(0.1)
+    return batches.pop()
+
+
+assert LINKED in V["devices"]() and "Gaming PC" not in str(sendb.cget("text")), V["devices"]()
+look_there()
+assert LINKED not in V["devices"]() and {THERE, LINKED + " - Their Mini 3x2", LINKED + " - [connected] Their XL 8x4"} <= set(V["devices"]())
+assert V["profiles"]() == ["Stream", "Games"] and V["pages"]() == ["Page 1", "Page 2"] and V["grid"].size == (4, 2)
+assert text("2,0") == "Their hype\nRandom x3" and text("2,1").startswith("Their Laugh") and "Gaming PC" in str(sendb.cget("text")), text("2,0")
+V["device"].set(LINKED + " - Their Mini 3x2")
+app.pump(0.1)
+assert V["profiles"]() == ["Games"] and V["onto"].get() == "Games" and V["grid"].size == (3, 2)
+V["device"].set(THERE)
+V["onto"].set("Stream")
+app.pump(0.1)
+# files from here onto its positions: sets of two as folders on its free keys, what doesn't fit stays; the rest onto a key in use
+app.button("Clear all", page).invoke()
+V["settings"]["volume"].set(35)
+V["settings"]["mode"].set(cm.SD_MODES[1])
+add_(*[f"clip {i}" for i in range(1, 8)], "zap")
+app.click(V["grid"].tiles["0,0"])
+V["per"].set(2)
+V["set_kind"].set("Folder")
+app.button("Assign in sets", page).invoke()
+assert mapped() == {"Clip 1": "1,2", "Clip 2": "1,2", "Clip 3": "2,2", "Clip 4": "2,2", "Clip 5": "4,2", "Clip 6": "4,2"}, mapped()
+assert text("0,1") == "Clip\nFolder x2" and "2 sound(s) didn't fit" in said_.cget("text"), (text("0,1"), said_.cget("text"))
+pick_("Clip 7", "Zap")
+app.click(V["grid"].tiles["2,0"])
+app.button("Picked sounds here", page).invoke()
+assert text("2,0") == "Their hype\n+2 to add", text("2,0")
+pick_("Zap")
+app.click(V["grid"].tiles["0,0"])  # a key that opens a program: never
+app.button("Picked sounds here", page).invoke()
+assert "something else" in said_.cget("text") and mapped()["Zap"] == "3,1"
+V["folder"].set("Night set")
+b = sent_there()
+assert b["target"] == "edit" and b["spec"]["profile"] == "Stream" and b["spec"]["folder"] == "Night set", b["spec"]
+ops = {o["key"]: o for o in b["spec"]["ops"]}
+assert list(ops) == ["0,1", "1,1", "3,1", "2,0"] and {o["op"] for o in ops.values()} == {"add"}, list(ops)
+assert [ops["0,1"][x] for x in ("new", "title", "mark", "page", "page_name", "swap")] == ["folder", "Clip", "", 0, "Page 1", False], ops["0,1"]
+assert ops["2,0"]["mark"] == cm.peer_mark(RND) and ops["2,0"]["files"] == [6, 7]
+assert ops["0,1"]["play"][0] == {"title": "Clip 1", "mode": cm.SD_MODES[1], "fade": cm.SD_FADES[0], "fade_len": 1, "volume": 35}, ops["0,1"]["play"]
+assert [Path(f).name for f in b["files"]] == [f"clip {i}.wav" for i in range(1, 8)] + ["zap.wav"] and str(src) not in json.dumps(b["spec"])
+assert not mapped() and deck["keys"](pg) == here0 and not deck["pending"]() and len(app.sent) == sent_, "nothing here changes"
+# put in there: its keys are looked at again by themselves (they're other keys now)
+browse["deck"][0]["pages"][0]["keys"]["0,1"] = {"title": "Clip", "kind": "Create Folder", "sounds": [], "uuid": cm.SD_FOLDER}
+as_it(cm.peer_result, b["batch"], True, "8 sound(s) added there")
+assert app.wait(lambda: text("0,1") == "Clip\nCreate Folder", 15), text("0,1")
+assert V["device"].get() == THERE and V["onto"].get() == "Stream" and V["page"].get() == "Page 1"
+# the folder it's kept in there, when none is named: after the sounds
+V["folder"].set("")
+pick_("Clip 1", "Clip 2")
+app.click(V["grid"].tiles["1,1"])
+app.button("Picked sounds here", page).invoke()
+V["kind"].set("Multi Action")
+app.pump(0.05)
+b = sent_there()
+assert b["spec"]["folder"] == "Clip" and b["spec"]["ops"][0]["new"] == "multi", b["spec"]
+# declined there (or it couldn't be done): the sounds are back on those keys, as they were set up
+assert not mapped()
+as_it(cm.peer_result, b["batch"], False, "Declined")
+assert app.wait(lambda: mapped() == {"Clip 1": "2,2", "Clip 2": "2,2"}, 15), mapped()
+assert text("1,1") == "Clip\nMulti x2", text("1,1")
+# the same while another page, or this PC's own Stream Deck, is looked at: said, and they're back when that page is again
+for away in (lambda: V["page"].set("Page 2"), lambda: V["device"].set(was_dev)):
+    b = sent_there()
+    away()
+    app.pump(0.1)
+    assert not mapped()
+    as_it(cm.peer_result, b["batch"], False, "Declined")
+    assert app.wait(lambda: "look at that page again" in said_.cget("text"), 15) and not mapped(), (said_.cget("text"), mapped())
+    assert app.wait(lambda: "Asking" not in said_.cget("text"), 10)
+    V["device"].set(THERE)
+    V["page"].set("Page 1")
+    assert app.wait(lambda: mapped() == {"Clip 1": "2,2", "Clip 2": "2,2"}, 10) and text("1,1") == "Clip\nMulti x2", (mapped(), text("1,1"))
+assert deck["keys"](pg) == here0 and not deck["pending"]() and len(app.sent) == sent_
+# never answered: after a while they're back too; the answer coming late after all only looks at its keys again
+cm.FAR_WAIT = 1
+b = sent_there()
+assert not mapped() and app.wait(lambda: mapped() == {"Clip 1": "2,2", "Clip 2": "2,2"}, 10) and "hasn't answered" in said_.cget("text"), said_.cget("text")
+cm.FAR_WAIT = 900
+as_it(cm.peer_result, b["batch"], True, "2 sound(s) added there")
+assert app.wait(lambda: not hub["wait"], 10) and mapped() == {"Clip 1": "2,2", "Clip 2": "2,2"}
+app.pump(0.5)
+# sounds waiting to be added to a key in use there can be dragged to another key; the key itself stays
+pick_("Zap")
+app.click(V["grid"].tiles["2,0"])
+app.button("Picked sounds here", page).invoke()
+assert mapped()["Zap"] == "3,1" and text("2,0") == "Their hype\n+1 to add", mapped()
+V["swap"]("2,0", "2,1")
+assert mapped()["Zap"] == "3,2" and text("2,0") == "Their hype\nRandom x3" and text("2,1").endswith("+1 to add"), (mapped(), text("2,1"))
+pick_("Zap")
+app.button("Unassign", page).invoke()
+# a key there is never changed from here: each says so, nothing is asked or changed
+for do in (lambda: app.button("Edit key...", page).invoke(), lambda: app.button("Clear key", page).invoke(), lambda: V["swap"]("2,0", "3,1"),
+           lambda: app.click(V["grid"].tiles["2,0"], double=True), lambda: (V["title"].set("Mine"), app.button("Change key", page).invoke()),
+           lambda: app.button("Undo", page).invoke()):
+    app.click(V["grid"].tiles["2,0"])
+    said_.config(text="")
+    n = len(app.asked)
+    do()
+    app.pump(0.05)
+    assert "Gaming PC" in said_.cget("text") and len(app.asked) == n and text("2,0") == "Their hype\nRandom x3", (said_.cget("text"), text("2,0"))
+    assert not deck["pending"]() and len(app.sent) == sent_ and deck["keys"](pg) == here0
+app.click(V["grid"].tiles["1,0"], double=True)  # (a folder there: its page is picked above)
+assert "page" in said_.cget("text") and V["page"].get() == "Page 1", said_.cget("text")
+# its other page; sounds to be put there can be moved between keys; a file that's gone, a wrong one: said, nothing is sent
+V["page"].set("Page 2")
+app.pump(0.1)
+assert text("1,1") == "Clip\nMulti x2" and text("2,0") == "3,1"
+V["swap"]("1,1", "0,0")
+assert mapped() == {"Clip 1": "1,1", "Clip 2": "1,1"} and text("0,0") == "Clip\nMulti x2", (mapped(), text("0,0"))
+(src / "clip 2.wav").rename(src / "gone.wav")
+sendb.invoke()
+assert "no longer exist" in app.boxes.pop()[2] and not batches and mapped()
+(src / "clip 2.wav").write_bytes(b"MZ not a sound")
+sendb.invoke()
+assert "isn't a .wav" in app.boxes.pop()[2] and not batches and mapped()
+(src / "gone.wav").replace(src / "clip 2.wav")
+b = sent_there()
+assert (b["spec"]["ops"][0]["page"], b["spec"]["ops"][0]["page_name"], b["spec"]["ops"][0]["key"]) == (1, "Page 2", "0,0"), b["spec"]
+as_it(cm.peer_result, b["batch"], True, "2 sound(s) added there")
+assert app.wait(lambda: V["page"].get() == "Page 2" and "Asking" not in said_.cget("text"), 10)
+# more than 200 sounds: whole keys, in batches, each its own proposal
+app.button("Clear all", page).invoke()
+sb.put([{"path": src / f"clip {i % 7 + 1}.wav", "key": f"{i // 90 + 1},1", "title": f"N{i}", "mode": cm.SD_MODES[0], "fade": cm.SD_FADES[0],
+         "fade_len": 1, "volume": 100} for i in range(360)])
+for pos in ("0,0", "1,0", "2,0", "3,0"):
+    app.click(V["grid"].tiles[pos])
+    V["kind"].set("Random Action")
+V["folder"].set("Mass")
+sendb.invoke()
+assert app.wait(lambda: batches, 60), said_.cget("text")
+app.pump(1.5)
+b = batches.pop()
+assert not batches and len(b["files"]) == 180 and b["spec"]["folder"] == "Mass", "the second one waits for the first"
+only_it = hub["peers"]  # (another linked computer of that name, listed first: the rest still goes to the one it began with)
+hub["peers"] = lambda: [dict(pr, id="e" * 32, port=1), *only_it()]
+as_it(cm.peer_result, b["batch"], True, "ok")
+assert app.wait(lambda: batches, 60), (hub["activity"], said_.cget("text"))
+b = batches.pop()
+assert len(b["files"]) == 180 and [o["key"] for o in b["spec"]["ops"]] == ["2,0", "3,0"] and b["spec"]["folder"] == "Mass"
+assert not mapped()
+hub["peers"] = only_it
+as_it(cm.peer_result, b["batch"], False, "Declined")  # only what didn't get there is back
+look_there()
+V["page"].set("Page 2")
+assert app.wait(lambda: set(mapped().values()) == {"3,1", "4,1"}, 15) and len(sb.sounds) == 360 and not hub["wait"]
+app.button("Clear all", page).invoke()
+# nothing mapped: said. Refresh asks it again; an older Channel Mirror there, or one that's off: said, nothing can be sent
+sendb.invoke()
+assert "Nothing to send" in app.boxes.pop()[1] and not batches
+browse["deck"][0]["pages"][1]["keys"]["3,0"] = RND
+app.button("Refresh", page).invoke()
+assert app.wait(lambda: text("3,0") == "Their hype\nRandom x3", 15), text("3,0")
+browse.pop("sets")
+app.button("Refresh", page).invoke()
+assert app.wait(lambda: "update" in said_.cget("text"), 15), said_.cget("text")
+browse["sets"] = True
+add_("clip 1")
+pick_("Clip 1")
+app.click(V["grid"].tiles["0,0"])
+app.button("Picked sounds here", page).invoke()
+there.stop()
+sendb.invoke()
+assert app.wait(lambda: "not sent" in hub["activity"].get(PEER, ""), 40), hub["activity"]
+assert app.wait(lambda: mapped() == {"Clip 1": "1,1"}, 5) and not hub["wait"], (mapped(), hub["wait"])
+# back to this PC's Stream Deck: as it was; nothing of it was touched, and its own device is what's remembered
+V["device"].set(was_dev)
+app.pump(0.1)
+assert (V["onto"].get(), V["page"].get()) == was_onto and str(sendb.cget("text")) == "Send to Stream Deck" and LINKED not in (V["device"].get(), V["onto"].get())
+app.button("Clear all", page).invoke()
+V["device"].set(THERE)
+app.pump(0.1)
+sb()
+assert (V["saved"]["device"], V["saved"]["onto"], V["saved"]["page"]) == (was_dev, deck["folder"](was_onto[0]).name, was_onto[1]), V["saved"]
+# unlinked while it's picked: this PC's own again
+as_it(cm.peer_unlink)
+assert app.wait(lambda: V["device"].get() == was_dev and not any("linked" in x for x in V["devices"]()), 15), V["device"].get()
+assert (V["onto"].get(), V["page"].get()) == was_onto
+assert deck["keys"](pg) == here0 and not deck["pending"]() and len(app.sent) == sent_
+ok("soundboard onto a linked computer")
+print("the soundboard here onto a linked computer's keys: listed, mapped, foldered, sent; declined / off / unlinked ok")
 there.stop()
 saved = app.close()
+assert saved["streamdeck"]["device"] == was_dev, saved["streamdeck"]
 assert saved["to_keys"] is True and saved["deck_put"]["on"], saved.get("deck_put")
 r = subprocess.run([sys.executable, "-u", __file__, REPO], env={**os.environ, "CM_KEYS_NO_DECK": "1"}, capture_output=True,
                    text=True, timeout=200)

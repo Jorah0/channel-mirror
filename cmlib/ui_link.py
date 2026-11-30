@@ -211,8 +211,17 @@ def ui_proposal(parent, title, lines):
     ttk.Label(win, text=f" {title} ", style="Remote.TLabel", anchor="w").pack(fill="x")
     body = ttk.Frame(win, padding=16)
     body.pack(fill="both", expand=True)
-    ttk.Label(body, text="\n".join(lines[:30]) + (f"\n...and {len(lines) - 30} more" if len(lines) > 30 else ""),
-              justify="left", wraplength=900).pack(anchor="w")
+    tf = ttk.Frame(body)  # all of it can be read, however much it is, with the buttons still on screen
+    tf.pack(fill="both", expand=True)
+    tall = sum(1 + len(x) // 95 for x in lines)
+    t = tk.Text(tf, width=100, height=min(tall, 20), wrap="word", relief="flat", bd=0, highlightthickness=0, bg=UI["bg"], fg=UI["text"])
+    t.insert("1.0", "\n".join(lines))
+    t.config(state="disabled")
+    if tall > 20:
+        ys = ttk.Scrollbar(tf, command=t.yview)
+        t.config(yscrollcommand=ys.set)
+        ys.pack(side="right", fill="y")
+    t.pack(side="left", fill="both", expand=True)
     ttk.Label(body, text="Nothing changes here until you accept. Declining deletes what was received.",
               style="Hint.TLabel").pack(anchor="w", pady=(10, 0))
     res = [False]
@@ -227,7 +236,8 @@ def ui_proposal(parent, title, lines):
         win.grab_set()
     except tk.TclError:
         pass
-    win.wait_window()
+    if win.winfo_exists():  # (else answered the moment it showed)
+        win.wait_window()
     return res[0]
 
 

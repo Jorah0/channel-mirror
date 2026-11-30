@@ -112,11 +112,19 @@ def link_safe_name(name):
     stem, dot, ext = base.rpartition(".")
     if not dot or not stem or f".{ext.lower()}" not in LINK_EXT:
         raise ValueError(f"'{name}' isn't a sound, video or picture file")
+    return f"{link_safe_part(stem, 120)}.{ext.lower()}"
+
+
+def link_safe_part(text, limit):
+    """A part of a path without what Windows won't take (and no dots), never one of its device names."""
     import re
-    stem = "".join(c if c.isalnum() or c in " -_()[]" else "_" for c in stem)[:120]
-    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)", stem.strip()):  # Windows device names
-        stem = "_" + stem
-    return f"{stem}.{ext.lower()}"
+    text = "".join(c if c.isalnum() or c in " -_()[]" else "_" for c in text)[:limit]
+    return "_" + text if re.fullmatch(r"(?i)(con|prn|aux|nul|(com|lpt)[\d\u00b9\u00b2\u00b3])", text.strip()) else text
+
+
+def link_safe_folder(name):
+    """What a folder named by another device is called here: one folder, never a path."""
+    return link_safe_part(str(name).strip(), 60).strip() or "Sounds"
 
 
 def link_private(ip):
