@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 from .core import secret_keep, secret_read, settings_put
-from .deck import sd_name, sd_sounds
+from .deck import sd_name, sd_sounds, sd_typed
 from .mirror import sound_name
 from .link import link_public_network
 from .music import MusicOut, SoundFeed, music_title
@@ -49,7 +49,7 @@ def remote_tab(page, cfg, parts):
           "idle": 0.0, "code": None, "get": False, "img": None, "urls": {}, "vts_tok": tok, "n": 0, "nonces": {},
           "vts_port": int(rc.get("vts_port") or VTS_API_PORT), "here_playing": here.playing}
     v = {"port": tk.StringVar(value=str(rc.get("port", REMOTE_PORT))), "addr": tk.StringVar(),
-         "deck": tk.StringVar(value=rc.get("deck") or DECK_SB), "vts_port": tk.StringVar(value=str(st["vts_port"])),
+         "deck": tk.StringVar(value=sd_typed(rc.get("deck") or DECK_SB)), "vts_port": tk.StringVar(value=str(st["vts_port"])),
          "state": tk.StringVar(value="Off - turn it on to use a phone or tablet as a remote."),
          "code": tk.StringVar(), "vts": tk.StringVar(value="Allowed - VTube Studio answers phones." if tok else
                                                      "Not allowed yet."),

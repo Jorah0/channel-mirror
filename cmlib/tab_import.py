@@ -249,6 +249,7 @@ def import_tab(page, cfg, made, deck):
             picks.append(here)
         redraw()
     kgrid = DeckGrid(tf, tile, on_click=click,
+                    named=(tf, lambda: f"5. Where the folders go: {deck['called'](prof_v.get())}"),
                     tip=lambda pos: "In use: " + (sd_name(page_keys(cur())[pos]) or
                                                   sd_kind(page_keys(cur())[pos])) if page_keys(cur()).get(pos)
                     else "Free - click to put the next folder here")

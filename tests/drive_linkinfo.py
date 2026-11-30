@@ -92,14 +92,15 @@ ok("filters")
 print("filters ok (kind, text, files on request)")
 # a Stream Deck: the window opens on that deck, only its profiles to pick from; the other deck can be picked there
 pick("Mini 3x2")
-assert app.wait(lambda: win("Stream Deck (linked computer)"), 15)
-w = win("Stream Deck (linked computer)")
+assert app.wait(lambda: win("Gaming PC (linked computer)"), 15)
+w = win("Gaming PC (linked computer)")
 app.pump(0.1)
 cbs = [c for c in walk(w) if isinstance(c, ttk.Combobox)]
-dev = next(c for c in cbs if "Mini 3x2" in c.cget("values"))
+dev = next(c for c in cbs if "Gaming PC (linked computer) - Mini 3x2" in c.cget("values"))
+assert w.title() == "Gaming PC (linked computer) - Mini 3x2", w.title()  # whose, and what type
 prof = next(c for c in cbs if "Games (Mini)" in c.cget("values"))
-assert dev.get() == "Mini 3x2" and list(prof.cget("values")) == ["Games (Mini)"] and prof.get() == "Games (Mini)"
-dev.set("[connected] XL 8x4")
+assert dev.get() == "Gaming PC (linked computer) - Mini 3x2" and list(prof.cget("values")) == ["Games (Mini)"] and prof.get() == "Games (Mini)"
+dev.set("Gaming PC (linked computer) - [connected] XL 8x4")
 app.pump(0.05)
 assert list(prof.cget("values")) == ["Stream (XL)"] and prof.get() == "Stream (XL)", prof.cget("values")
 dev.set(dev.cget("values")[0])
@@ -107,8 +108,8 @@ app.pump(0.05)
 assert list(prof.cget("values")) == ["Stream (XL)", "Games (Mini)"], prof.cget("values")
 w.destroy()
 pick("Stream (XL)")  # a profile: opened on it
-assert app.wait(lambda: win("Stream Deck (linked computer)"), 15)
-w = win("Stream Deck (linked computer)")
+assert app.wait(lambda: win("Gaming PC (linked computer)"), 15)
+w = win("Gaming PC (linked computer)")
 assert any(isinstance(c, ttk.Combobox) and c.get() == "Stream (XL)" for c in walk(w))
 w.destroy()
 pick("Fox")  # a model: its VTube Studio, that model picked
@@ -134,8 +135,8 @@ for p in old["deck"]:
 answers["browse"] = old
 look()
 pick("Mini 3x2")
-assert app.wait(lambda: win("Stream Deck (linked computer)"), 15)
-w = win("Stream Deck (linked computer)")
+assert app.wait(lambda: win("Gaming PC (linked computer)"), 15)
+w = win("Gaming PC (linked computer)")
 app.pump(0.1)
 assert any(isinstance(c, ttk.Combobox) and list(c.cget("values")) == ["Stream (XL)", "Games (Mini)"] for c in walk(w))
 w.destroy()

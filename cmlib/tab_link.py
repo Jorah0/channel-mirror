@@ -29,6 +29,7 @@ from .peers import (
     PEER_BYTES,
     PEER_DAYS,
     PEER_GAP,
+    PEER_WATCH,
     PEER_KINDS,
     link_default_target,
     link_fetch,
@@ -36,7 +37,8 @@ from .peers import (
     peer_check_files,
     peer_days_left,
     peer_find,
-    peer_hello,
+    peer_ping,
+    peer_stamp,
     peer_library,
     peer_name,
     peer_obs,
@@ -50,7 +52,7 @@ from .peers import (
     peer_until,
 )
 from .ui import Tip, UI, ui_background, ui_empty
-from .ui_link import peer_batches, ui_incoming, ui_library, ui_proposal
+from .ui_link import peer_batches, ui_follow, ui_incoming, ui_library, ui_proposal
 
 
 def link_tab(page, cfg, deliver, provide=None, home=None):
@@ -185,7 +187,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     pb = ttk.Frame(kf)
     pb.pack(fill="x", pady=(4, 4))
     hub = {"peers": lambda: list(peers), "me": lambda: lc["me"], "activity": {}, "state": {}, "sent": {},
-           "listeners": [], "v": [0], "library": lambda: provide["mine"]() if "mine" in provide else {}, "log": []}
+           "listeners": [], "deck": {}, "watching": [], "stamp": "",  # their keys' stamps, who shows whose (ui_follow), this PC's
+           "v": [0], "library": lambda: provide["mine"]() if "mine" in provide else {}, "log": []}
 
     def bump():
         hub["v"][0] += 1
@@ -358,7 +361,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                             break
                         p.update(host=found[0], port=found[1])
                     try:
-                        peer_hello(p, lc["me"], port=my_port(), timeout=3)
+                        hi = peer_ping(p, lc["me"], port=my_port(), timeout=3)
+                        hub["deck"][p["id"]] = hi["deck"]
                         res[p["id"]] = (True, (p["host"], p["port"]) if where else None)
                         break
                     except (OSError, ValueError):
@@ -377,6 +381,34 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             if again:
                 page.after(20000, check_all)
         run(work, done)
+
+    def watch():
+        """The linked computers whose Stream Deck is shown here now: asked every few seconds whether its keys changed."""
+        ids = set()
+        for f in list(hub["watching"]):
+            try:
+                p = f()
+            except Exception:  # its window is gone
+                hub["watching"].remove(f)
+                continue
+            ids.add(p["id"] if p else None)
+        todo = [dict(p) for p in peers if p["id"] in ids and peer_days_left(p) and (hub["state"].get(p["id"]) or (True,))[0]]
+
+        def work():
+            got = {}
+            for p in todo:
+                try:
+                    got[p["id"]] = peer_ping(p, lc["me"], port=my_port(), timeout=3)["deck"]
+                except (OSError, ValueError):  # (check_all says it's offline)
+                    pass
+            return got
+
+        def done(got):
+            if not isinstance(got, Exception) and any(hub["deck"].get(k) != s for k, s in got.items()):
+                hub["deck"].update(got)
+                bump()
+            page.after(int(PEER_WATCH * 1000), watch)
+        run(work, done) if todo else page.after(int(PEER_WATCH * 1000), watch)
     last = {}
 
     def send_files_to(again=False):
@@ -530,9 +562,13 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         inote.pack(anchor="w")
 
         def show_info(*_):
+            was = ist["rows"].get((itv.selection() or [""])[0])
             itv.delete(*itv.get_children())
             ist["rows"] = {itv.insert("", "end", values=r_[:3]): r_[3] for r_ in peer_rows(
                 ist["listing"], ist["obs"], ist["files"], kind_v.get(), q_v.get())}
+            itv.selection_set([i for i, x in ist["rows"].items() if x == was][:1])  # what was picked still is
+            p = peer_by(ist["pid"])
+            inf.config(text=f"What's on {p['name']} (linked computer)" if p else "What's on it")
 
         def look(again=False):
             """What the selected computer has, asked once (again: now). Its files only when that kind is picked."""
@@ -591,6 +627,9 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         kind_v.trace_add("write", lambda *_: (show_info(), look()))
         q_v.trace_add("write", show_info)
         ptv.bind("<<TreeviewSelect>>", lambda e: look(), add="+")
+        look_ = ui_follow(hub, lambda: peer_by(ist["pid"]) if itv.winfo_viewable() and ist["listing"] else None,
+                          lambda: peer_stamp(ist["listing"]), lambda over: (look(True), over()))
+        itv.bind("<Map>", lambda e: itv.after_idle(look_), add="+")
         hub["info"] = {"tree": itv, "kind": kind_v, "query": q_v, "note": inote, "state": ist, "look": look}
         lf_ = ttk.LabelFrame(hr, text="Going back and forth")
         lf_.pack(fill="both", expand=True, pady=(10, 0))
@@ -665,9 +704,11 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         if not p:
             return
         if kind == "seen":
+            new = (p["host"], p["port"], True) != (info["host"], info["port"], (hub["state"].get(p["id"]) or (False,))[0])
             p.update(host=info["host"], port=info["port"])
             hub["state"][p["id"]] = (True, time.time())
-            bump()
+            if new:  # (one that looks at this PC's keys asks every few seconds)
+                bump()
         elif kind == "result":
             act(p, f"{'accepted' if info['ok'] else 'declined'} on {p['name']}" +
                 (f" - {info['note']}" if info["note"] and info["note"] not in ("Accepted", "Declined") else ""))
@@ -890,6 +931,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                                       lambda info: events.put(("batch", info)), name=peer_name(v["device"].get()),
                                       peers=lambda: {p["id"]: (p["secret"], p["since"]) for p in list(peers) if p["secret"]},
                                       ask=ask, nonces=LINK_INBOX.with_name(LINK_INBOX.name + ".nonces.json"))
+            st["server"].stamp = lambda: hub["stamp"]
         except (ValueError, OSError) as e:
             return messagebox.showerror("Receive", f"Couldn't start on port {v['port'].get()}:\n{e}", parent=page)
         start_b.config(text="Stop receiving")
@@ -1029,6 +1071,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     if peers:  # linked computers reach this PC by themselves: receiving starts with the app
         page.after(1000, lambda: toggle(auto=True))
     page.after(1500, check_all)
+    page.after(2000, watch)
     return {"open_link": lambda text: events.put(("link", text)), "stop": stop, "save": save,
             "toggle": toggle, "vars": v, "state": st, "make_files": make_files, "send_files": send_files,
             "hub": hub, "pair": pair, "renew": renew, "unlink": unlink, "check": check_all, "tree": ptv,

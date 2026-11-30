@@ -89,7 +89,7 @@ def tour():
                     found[f"{name} / {g}"] = lost(tab)
         elif name == "Stream Deck soundboard":  # every deck (a tall one needs the most room), its page and a new profile
             V = cm.held["soundboard"].view
-            for d in list(cm.sd_devices()):
+            for d in [x for x in V["devices"]() if "linked computer" not in x]:
                 V["device"].set(d)
                 for p in dict.fromkeys((V["onto"].get(), V["new"])):
                     V["onto"].set(p)

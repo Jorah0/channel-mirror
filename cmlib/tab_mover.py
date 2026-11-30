@@ -78,7 +78,7 @@ def mover_tab(page, deck):
         def click(pos, _e=None):
             s["sel"].remove(pos) if pos in s["sel"] else s["sel"].append(pos)
             redraw()
-        g = DeckGrid(f, tile, on_click=click, tip=lambda pos: (
+        g = DeckGrid(f, tile, on_click=click, named=(f, lambda: f"{name} - {deck['called'](s['prof'].get())}"), tip=lambda pos: (
             f"{sd_title(s['keys']()[pos]).replace(chr(10), ' ') or '(no name)'} - {sd_kind(s['keys']()[pos])}"
             if s["keys"]().get(pos) else "Free key"))
         g.frame.pack(pady=8)

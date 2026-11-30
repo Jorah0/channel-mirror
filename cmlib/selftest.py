@@ -77,6 +77,7 @@ from .deck import (
     sd_match_loudness,
     sd_match_rows,
     sd_missing,
+    sd_model,
     sd_move,
     sd_merge,
     sd_multis,
@@ -172,6 +173,7 @@ from .peers import (
     peer_mark,
     peer_pack,
     peer_pair,
+    peer_ping,
     peer_proposal,
     peer_put_ops,
     peer_renew,
@@ -704,7 +706,9 @@ def selftest():
             {"Type": "Keypad", "Actions": {"4,2": {}}}, {"Type": "Encoder", "Actions": {"9,9": {}}}]}))
         devs = sd_devices(Path(d) / "SD", {"USB\\VID_0FD9&PID_0080\\AB12"})
         assert list(devs.values()) == [("20GBA9901", "@(1)[4057/128/AB12]", 5, 3)], devs
-        assert next(iter(devs)).startswith("[connected]")
+        assert next(iter(devs)) == "[connected] Stream Deck MK.2 5x3 (e.g. profile 'Mine')", devs  # its type, not Elgato's code
+        assert sd_model("20GAT9902") == "Stream Deck XL" and sd_model("20GBD9901") == "Stream Deck +"
+        assert sd_model("Some new one") == "Some new one" and sd_model("") == sd_model(None) == "Stream Deck"
 
         # editing installed profiles: nested sounds, purpose/volume/label edits, arranging, relink, backup + save
         files, _ = sd_profile_files("E", ("20GBA9901", "x", 2, 2), sounds, keys)
@@ -1713,6 +1717,9 @@ def selftest():
             pa = {"id": a_id, "name": "PC-A", "host": "127.0.0.1", "port": srv_a.port, "secret": pb["secret"],
                   "since": pb["since"]}
             assert peer_hello(pb, a_id) == "PC-B" and peer_hello(pa, b_id) == "PC-A"
+            assert peer_ping(pb, a_id) == {"name": "PC-B", "deck": ""}  # "deck": another text whenever its keys changed
+            srv_b.stamp = lambda: "k1\n" + "x" * 99  # (said by another computer: kept short, one line)
+            assert peer_ping(pb, a_id)["deck"] == "k1" + "x" * 38 and peer_hello(pb, a_id) == "PC-B"
             for bad in (dict(pb, secret="00" * 32), dict(pb, id="c" * 32)):  # wrong secret / a PC it never paired
                 try:
                     peer_hello(bad, "c" * 32 if bad["id"] != b_id else a_id)
@@ -1813,6 +1820,8 @@ def selftest():
             # minute per linked computer at most
             n_ = sum(k == "browse" for k, _ in asked)
             assert peer_browse(pb, a_id) == listing and sum(k == "browse" for k, _ in asked) == n_
+            srv_b.stamp = lambda: "k2"  # its Stream Deck keys changed: what was read before isn't answered from memory
+            assert peer_browse(pb, a_id) == listing and sum(k == "browse" for k, _ in asked) == n_ + 1
             srv_b.READ_CACHE, srv_b.READS = 0, 3
             try:
                 srv_b.hits.clear()

@@ -8,6 +8,7 @@ from .link import LINK_INBOX, LINK_TARGETS, link_safe_name
 from .peers import (
     LINK_AUDIO,
     PEER_FILES,
+    deck_called,
     link_default_target,
     library_items,
     link_check_file,
@@ -17,8 +18,10 @@ from .peers import (
     peer_download,
     peer_fetch,
     peer_library,
+    peer_name,
     peer_pack,
     peer_proposal,
+    peer_stamp,
 )
 from .ui import DeckGrid, UI, px
 
@@ -415,6 +418,31 @@ def ui_library(parent, hub, exts=None, title="Pick from Channel Mirror", source=
     return res[0]
 
 
+def ui_follow(hub, peer, stamp, ask):
+    """Keeps a view of a linked computer's Stream Deck as it is there. peer() = whose is shown now (None: none, or it's out of
+    sight; an error: the view is gone), stamp() = of its keys as they were read, ask(done) reads them again, done() after it.
+    Returns a look to take by hand (the view is shown again)."""
+    import time
+    st = {"busy": False, "for": None, "at": 0.0}
+
+    def look():
+        p = peer()
+        now = hub.get("deck", {}).get(p["id"]) if p else None  # (an older one has no stamp: never asked by itself)
+        if not now or st["busy"] or now == stamp() or now == st["for"] and time.monotonic() - st["at"] < 10:
+            return  # (couldn't be read, or is another one by now: not again at once)
+        st.update({"busy": True, "for": now, "at": time.monotonic()})
+        ask(lambda: st.update(busy=False))
+    hub.setdefault("watching", []).append(peer)
+    hub["listeners"].append(look)
+    return look
+
+
+def deck_again(names, was):
+    """The Stream Deck that was picked, among the names now: plugged in or out there since, it's listed differently."""
+    bare = lambda x: x.replace("[connected] ", "")
+    return next((n for n in names if n == was), next((n for n in names if bare(n) == bare(was)), None))
+
+
 def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile=""):
     """A linked computer's Stream Decks and profiles beside this PC's: browse its pages, stage changes to its keys
     (sounds on a key, rename, clear, keys copied from this PC - folders and icons included) and send them as one
@@ -425,29 +453,47 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
     import tkinter as tk
     from tkinter import filedialog, simpledialog, ttk
     win = tk.Toplevel(parent)
-    win.title(f"{peer['name']} - Stream Deck (linked computer)")
     win.transient(parent.winfo_toplevel())
     win.configure(bg=UI["bg"])
     banner = ttk.Label(win, text=f" Working on: {hub['label'](peer)} ", style="Remote.TLabel", anchor="w")
     banner.pack(fill="x")
-    every = f"All Stream Decks on {peer['name']}"
-    devs = [str(d["name"]) for d in listing.get("devices") or [] if isinstance(d, dict) and d.get("name")]
-    dev = tk.StringVar(value=device if device in devs else every)
+    pc = f"{peer['name']} (linked computer)"  # always said (linked_names): it chose its name, "This PC" even
+    every = f"All Stream Decks on {pc}"
+    named = lambda d: f"{pc} - {d}"
+    devs, seen = {}, {"stamp": peer_stamp(listing)}  # its Stream Decks: {as they're called here: as it lists them}
+    dev = tk.StringVar()
     dr = ttk.Frame(win, padding=(12, 6, 12, 0))
     dr.pack(fill="x")
     ttk.Label(dr, text="Stream Deck").pack(side="left")
-    ttk.Combobox(dr, textvariable=dev, values=[every] + devs, state="readonly", width=60).pack(side="left", padx=6)
-    ttk.Label(win, style="Hint.TLabel", wraplength=1000, justify="left", text=f"Stream Decks on {peer['name']}: " + (
-        "; ".join(devs) or "none found")).pack(anchor="w", padx=12, pady=(4, 0))
+    dev_cb = ttk.Combobox(dr, textvariable=dev, state="readonly", width=70)
+    dev_cb.pack(side="left", padx=6)
+    has = ttk.Label(win, style="Hint.TLabel", wraplength=1000, justify="left")
+    has.pack(anchor="w", padx=12, pady=(4, 0))
+
+    def list_devs(r):
+        devs.clear()
+        devs.update({named(d["name"]): str(d["name"]) for d in r.get("devices") or [] if isinstance(d, dict) and d.get("name")})
+        dev_cb.config(values=[every, *devs])
+        has.config(text=f"Stream Decks on {peer['name']}: " + ("; ".join(devs.values()) or "none found"))
+    list_devs(listing)
+    dev.set(named(device) if named(device) in devs else every)
     body = ttk.Frame(win, padding=(12, 6))
     body.pack(fill="both", expand=True)
     remote = {p["profile"]: p for p in listing.get("deck") or []}
 
     def its():
         """Its profiles on the Stream Deck picked above (all of them when that isn't known: an older Channel Mirror)."""
-        if dev.get() == every or not any(p.get("device") for p in remote.values()):
+        if dev.get() not in devs or not any(p.get("device") for p in remote.values()):
             return list(remote)
-        return [k for k, p in remote.items() if p.get("device") == dev.get()]
+        return [k for k, p in remote.items() if p.get("device") == devs[dev.get()]]
+
+    def title():
+        win.title(deck_called(pc, devs[dev.get()]) if dev.get() in devs else every)
+
+    def rcalled():
+        p = remote.get(R["prof"].get()) or {}
+        return deck_called(pc, peer_name(p.get("device") or "", 200))
+    title()
     ops = []  # staged: sent as one proposal
     R = {"prof": tk.StringVar(value=profile if profile in remote else next(iter(its()), "")), "page": tk.StringVar(),
          "sel": []}
@@ -528,7 +574,8 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
         s["prof_cb"].pack(side="left")
         s["page_cb"] = ttk.Combobox(r, textvariable=s["page"], state="readonly", width=18)
         s["page_cb"].pack(side="left", padx=6)
-        s["grid"] = DeckGrid(f, tilefn, on_click=lambda pos, e: toggle(s, pos))
+        s["grid"] = DeckGrid(f, tilefn, on_click=lambda pos, e: toggle(s, pos), named=(
+            f, rcalled if s is R else lambda: deck["called"](s["prof"].get())))
         s["grid"].frame.pack(anchor="w", pady=6)
         return f
     if deck:
@@ -536,6 +583,7 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
     side_box(body, f"{peer['name']} (linked)", R, its(), lambda pos: tile(rkeys(), R["sel"], pos))
 
     def on_dev(*_):
+        title()
         R["prof_cb"].config(values=its())
         if R["prof"].get() not in its():
             R["prof"].set(next(iter(its()), ""))
@@ -718,15 +766,35 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
         if win.winfo_exists():
             draw()
 
-    def refresh():
+    def refresh(over=lambda: None, by_hand=True):
+        """Its keys as they are now. by_hand=False: by itself, because they changed there (nothing's said unless it matters)."""
+        def its_key(o):  # a key as it lists it, under what's staged here
+            pages = (remote.get(R["prof"].get()) or {}).get("pages") or []
+            return pages[o["page"]]["keys"].get(o["key"]) if o["page"] < len(pages) else None
+
         def done(res):
+            over()
+            if not win.winfo_exists():
+                return
             if isinstance(res, Exception):
-                return status.config(text=f"Couldn't read {peer['name']}: {res}")
+                return by_hand and status.config(text=f"Couldn't read {peer['name']}: {res}")
+            was, at = [(o, its_key(o)) for o in ops], dev.get()
+            seen["stamp"] = peer_stamp(res)
             remote.clear()
             remote.update({p["profile"]: p for p in res.get("deck") or []})
+            list_devs(res)
+            dev.set(deck_again([every, *devs], at) or every)
             on_dev()
             draw()
+            there = sorted({",".join(str(int(x) + 1) for x in o["key"].split(",")) for o, a in was if its_key(o) != a})
+            if there:
+                status.config(text=f"Key {', '.join(there)} changed there on {peer['name']} since: your change to it still waits "
+                                   "here. Send puts it over that; Undo last drops it.")
         hub["run"](lambda: peer_browse(peer, hub["me"]()), done)
+
+    def shown():  # (an error once the window is gone: not followed any more)
+        return peer if win.winfo_viewable() else None
+    ui_follow(hub, shown, lambda: seen["stamp"], lambda over: refresh(over, by_hand=False))
     for text, fn in (("Sounds on key...", sounds_on), ("Rename key...", rename), ("Clear key(s)", clear),
                      ("Undo last", lambda: (ops and ops.pop(), draw()))):
         ttk.Button(tools, text=text, style="Tool.TButton", command=fn).pack(side="left", padx=(0, 6))

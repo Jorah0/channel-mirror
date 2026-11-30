@@ -1,5 +1,6 @@
 """The main window: every tab, link delivery, closing; and the uninstall command line."""
 import copy
+import hashlib
 import json
 import numpy as np
 import os
@@ -29,12 +30,13 @@ from .mirror import (
     split_points,
     to_wav,
 )
-from .deck import sd_devices, sd_keypad, sd_kind, sd_name, sd_play, sd_set_levels, sd_sounds, sd_unlike
+from .deck import sd_devices, sd_keypad, sd_kind, sd_name, sd_play, sd_set_levels, sd_sounds, sd_unlike, sd_written
 from .vts import VTS_EXT, vts_models
 from .link import LINK_EXT, LINK_INBOX, LINK_TO_PEER, link_args, link_safe_name, link_to_peer
 from .peers import (
     LINK_AUDIO,
     PEER_NEW,
+    PEER_WATCH,
     library_files,
     library_items,
     link_check_file,
@@ -47,7 +49,7 @@ from .peers import (
     peer_pack,
 )
 from .setup import app_command, setup_apply
-from .ui import Tip, px, ui_danger, ui_empty, ui_keys, ui_menu, ui_page, ui_palette, ui_sidebar, ui_statusbar, ui_theme
+from .ui import Tip, px, ui_background, ui_danger, ui_empty, ui_keys, ui_menu, ui_page, ui_palette, ui_sidebar, ui_statusbar, ui_theme
 from .ui_link import (
     ui_library,
     ui_linked_bar,
@@ -309,17 +311,47 @@ def gui():
                                       {"title": "(private)", "sounds": []})}
         return key
 
+    salt = os.urandom(16)  # (so the stamp tells nothing about the keys, only whether they're others now)
+    wrote = {"at": None, "soon": False}
+
+    def restamp():
+        """hub["stamp"]: the same text for the same keys, as linked computers see them; another one otherwise."""
+        wrote["soon"] = False
+        h = hashlib.blake2b(key=salt, digest_size=8)
+        for lb in editor["profiles"]():
+            h.update(json.dumps([lb, editor["device"](lb), [[n, sorted((k, peer_key(a)) for k, a in editor["keys"](pf).items() if a)]
+                                                            for n, pf in editor["pages"](lb)]]).encode())
+        hub["stamp"] = h.hexdigest()
+        return hub["stamp"]
+
+    def keys_changed():
+        if hub["peers"]() and not wrote["soon"]:  # (many changes at once: one look)
+            wrote["soon"] = True
+            root.after(300, restamp)
+
+    def watch_deck():
+        """What Stream Deck itself changed, while linked computers may look at it: read here (what's not sent yet stays)."""
+        def done(now):
+            if not isinstance(now, Exception):
+                if wrote["at"] not in (None, now) and not editor["saving"]():
+                    editor["reload"]()
+                wrote["at"] = now
+            root.after(int(PEER_WATCH * 1000), watch_deck)
+        ui_background(root, sd_written, done) if hub["peers"]() else root.after(int(PEER_WATCH * 1000), watch_deck)
+
     def listing(info):
         """What a linked computer sees when it opens this PC's Stream Deck / VTube Studio (names only, no paths)."""
         out = {"name": peer_name(linker["vars"]["device"].get()), "devices": [], "deck": [], "vts": {}, "sets": True}
         key = shown_to(info["peer"])
         if editor:
+            has = sd_devices()
+            out["stamp"] = restamp()
             out["devices"] = [{"name": k, "model": m, "cols": c, "rows": r, "connected": k.startswith("[connected]")}
-                              for k, (m, _, c, r) in sd_devices().items()]
+                              for k, (m, _, c, r) in has.items()]
             out["deck"] = [{"profile": lb, "grid": list(editor["grid"](lb)), "pages": [
                 {"name": n, "keys": {k: key(a) for k, a in editor["keys"](pf).items() if a}}
                 for n, pf in editor["pages"](lb)]} for lb in editor["profiles"]()]
-            of = {did: k for k, (_, did, _, _) in sd_devices().items()}  # which deck each profile is for, by name
+            of = {did: k for k, (_, did, _, _) in has.items()}  # which deck each profile is for, by name
             for p in out["deck"]:
                 p["device"] = of.get(editor["device"](p["profile"]), "")
         a = vtube["vars"]["assets"].get()
@@ -432,6 +464,10 @@ def gui():
         ("Recorder: send there", lambda pr: jump("recorder", rec_page, pr))]}
     linker = link_tab(link_page, cfg, deliver, provide, home=peers_page)
     hub = linker["hub"]
+    if editor:
+        editor["listeners"].append(keys_changed)
+        root.after(1000, keys_changed)
+        root.after(1000, watch_deck)
     sd_save.link(hub)
     obs = obs_tab(obs_page, cfg, hub, music, lambda: [Path(s["path"]) for s in list(sd_save.sounds)], editor, made, lambda: [
         recorder["vars"]["folder"].get().strip(), out_var.get().strip(), LINK_INBOX,
@@ -838,17 +874,18 @@ def gui():
     def recordings():
         picked = ui_library(rec_page, hub, (".mp4",), "Recordings to send")
         return ("files", need(picked, "pick a recording"), {}) if picked else None
+    its_deck = ("Open its Stream Deck...", open_deck)  # on every tab that shows a Stream Deck
     bars = {"mirror": ui_linked_bar(page, hub, add=load, exts=AUDIO_EXT + VIDEO_EXT, send=lambda: (
         "mirror", need([x[0] for x in items], "add files first"), {"settings": {
             "sources": chosen()[0], "targets": chosen()[1], "output_type": mode_var.get(), "length": len_var.get().strip(),
             "loop": loop_var.get(), "quiet": quiet_var.get(), "split": split_var.get(), "parts": parts_var.get().strip()}})),
-            "soundboard": ui_linked_bar(sd_page, hub, add=sd_save.add, exts=LINK_AUDIO, send=lambda: (
+            "soundboard": ui_linked_bar(sd_page, hub, add=sd_save.add, exts=LINK_AUDIO, extra=(its_deck,), send=lambda: (
                 "soundboard", [x["path"] for x in need(sd_save.sounds, "add sounds first")], sb_spec(sd_save.sounds))),
             "recorder": ui_linked_bar(rec_page, hub, send=recordings, extra=(
                 ("Record there", lambda pr: hub["send"](pr, "record", [], {"action": "start"})),
                 ("Stop there", lambda pr: hub["send"](pr, "record", [], {"action": "stop"})))),
             "vts": ui_linked_bar(vts_page, hub, add=vtube["add"], exts=VTS_EXT, extra=(
-                ("Open its VTube Studio...", open_vts),), send=lambda: (
+                ("Open its VTube Studio...", open_vts), its_deck), send=lambda: (
                 "vts", need(list(vtube["files"]), "add backgrounds first"), {
                     "model": vtube["vars"]["model"].get(), **({"hotkeys": True} if vts_setup.get() else {})})),
             "music": ui_linked_bar(mus_page, hub, add=music["add"], exts=LINK_AUDIO, send=lambda: (
@@ -856,10 +893,10 @@ def gui():
     bars["transcribe"] = ui_linked_bar(tr_page, hub, add=transcriber["add"], exts=AUDIO_EXT + VIDEO_EXT)
     if editor:
         bars["editor"] = ui_linked_bar(ed_page, hub, add=editor["put_files"], exts=LINK_AUDIO,
-                                       extra=(("Open its Stream Deck...", open_deck),))
-        bars["import"] = ui_linked_bar(imp_page, hub, add=importer["add"], exts=LINK_AUDIO, send=lambda: (
+                                       extra=(its_deck,))
+        bars["import"] = ui_linked_bar(imp_page, hub, add=importer["add"], exts=LINK_AUDIO, extra=(its_deck,), send=lambda: (
             "import", need(list(importer["files"]), "add sounds first"), {}))
-        bars["mover"] = ui_linked_bar(mv_page, hub, extra=(("Open its Stream Deck...", open_deck),))
+        bars["mover"] = ui_linked_bar(mv_page, hub, extra=(its_deck,))
     def sb_sounds(rows):
         return [{"file": i, "key": x["key"], "title": str(x["title"])[:60], "mode": x["mode"], "fade": x["fade"],
                  "fade_len": int(x["fade_len"]), "volume": int(x["volume"])} for i, x in enumerate(rows)]

@@ -55,9 +55,10 @@ for f, d in ((A / "manifest.json", man("dev", "Live", "page1", "page2")), (pg, b
     f.write_text(json.dumps(d))
 cm.SD_DIR = sd
 cm.sd_connected = lambda: set()
-XL = "XL 4x3" if AGAIN else "[connected] XL 4x3"
-cm.sd_devices = lambda *a, **k: ({"Aaa first 5x3": ("m", "dev9", 5, 3), XL: ("m", "dev", 4, 3)} if AGAIN else
-                                 {XL: ("m", "dev", 4, 3), "Mini 3x2": ("m", "dev2", 3, 2)})
+XL_ = "XL 4x3" if AGAIN else "[connected] XL 4x3"
+XL = f"This PC - {XL_}"  # as it's listed here
+cm.sd_devices = lambda *a, **k: ({"Aaa first 5x3": ("m", "dev9", 5, 3), XL_: ("m", "dev", 4, 3)} if AGAIN else
+                                 {XL_: ("m", "dev", 4, 3), "Mini 3x2": ("m", "dev2", 3, 2)})
 
 
 def push(writes, folders, *a, **k):
@@ -491,7 +492,7 @@ app.button("Picked sounds here", page).invoke()
 pick("Near")
 click("2,1")
 app.button("Picked sounds here", page).invoke()
-V["device"].set("Mini 3x2")
+V["device"].set("This PC - Mini 3x2")
 app.pump(0.1)
 assert V["profiles"]() == [NEW, next(x for x in deck["profiles"]() if "Mini" in x)] and grid.size == (3, 2)
 assert "Mini" in V["onto"].get() and text("0,0") == "STOP\nStop audio" and text("2,1") == "Near\nSingle", text("2,1")

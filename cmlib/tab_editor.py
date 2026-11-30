@@ -35,6 +35,7 @@ from .deck import (
     sd_listen,
     sd_match_rows,
     sd_missing,
+    sd_model,
     sd_move,
     sd_multis,
     sd_out,
@@ -77,6 +78,7 @@ from .ui import (
     ui_pick_sounds,
     ui_volume,
 )
+from .peers import deck_called
 from .dialogs import ui_bulk_dialog, ui_grow_kind, ui_key_dialog, ui_new_key_dialog
 
 
@@ -106,11 +108,16 @@ def sd_editor_tab(page, cfg, made=()):
             on = f"USB\\VID_{int(vid):04X}&PID_{int(pid):04X}\\{serial.upper()}" in plugged
         except ValueError:
             on = False
-        lbl = f"{'[connected] ' if on else ''}{m.get('Name') or folder.stem}  ({m.get('Device', {}).get('Model', '?')})"
+        lbl = f"{'[connected] ' if on else ''}{m.get('Name') or folder.stem}  ({sd_model(m.get('Device', {}).get('Model'))})"
         n = 2
         while lbl in profs:  # profiles can share a name
             lbl, n = f"{lbl.rsplit(' #', 1)[0]} #{n}", n + 1
         return lbl
+
+    def whose(label):
+        """What the Stream Deck a profile is for is called wherever it's shown: this PC's, and its type."""
+        dev = profs[label][1].get("Device", {}) if label in profs else {}
+        return deck_called("This PC", "{} {}x{}".format(sd_model(dev.get("Model")), *grids.get(dev.get("UUID", ""), (5, 3))))
     for folder, m in sd_profiles():
         profs[called(folder, m, plugged)] = (folder, m)
     by_name = lambda s: (not s.startswith("[connected]"), s.lower())
@@ -267,7 +274,8 @@ def sd_editor_tab(page, cfg, made=()):
         return edit_key(pos) if a else new_key(pos)
 
     deck = DeckGrid(left, tile, on_click=click, on_double=lambda p, e: double(p),
-                    on_menu=lambda p, e: key_menu(p, e), on_drop=lambda a, b: drop(a, b), tip=tip_for)
+                    on_menu=lambda p, e: key_menu(p, e), on_drop=lambda a, b: drop(a, b), tip=tip_for,
+                    named=(left, lambda: f"Keys: {whose(prof_v.get())}"))
     deck.frame.pack(pady=(10, 6))
     legend = ttk.Frame(left)
     legend.pack(fill="x")
@@ -1472,7 +1480,7 @@ def sd_editor_tab(page, cfg, made=()):
             "profiles": lambda: list(labels_), "pages": profile_pages, "keys": page_keys, "change": change,
             "grid": lambda label: grids.get(profs[label][1].get("Device", {}).get("UUID", ""), (5, 3)),
             "device": lambda label: profs[label][1].get("Device", {}).get("UUID", ""),
-            "folder": lambda label: profs[label][0], "icons": icons, "page": page_json,
+            "called": whose, "folder": lambda label: profs[label][0], "icons": icons, "page": page_json,
             "undo": lambda: restore("undo", "redo", "Undone."), "listeners": listeners, "hooks": hooks,
             "current": lambda: (prof_v.get(), st["page"]), "status": lambda: status.cget("text"),
             "put_files": put_files, "reload": reload}

@@ -61,6 +61,23 @@ SD_GOALS = {
 }
 
 
+SD_MODELS = {  # Elgato's code, as a profile has it -> what it's sold as (docs.elgato.com/streamdeck/hid)
+    "20GAA9902": "Stream Deck 2019", "20GBA9901": "Stream Deck MK.2", "20GBL9901": "Stream Deck MK.2 Scissor Keys",
+    "20GAT9901": "Stream Deck XL", "20GAT9902": "Stream Deck XL", "20GAI9901": "Stream Deck Mini", "20GAI9902": "Stream Deck Mini",
+    "20GBD9901": "Stream Deck +", "20GBJ9901": "Stream Deck Neo"}
+
+
+def sd_typed(text):
+    """Text with each known model code in it (profiles and Stream Decks used to be listed by it) as that Stream Deck's type."""
+    import re
+    return re.sub(r"\b20G\w{6}\b", lambda m: SD_MODELS.get(m[0], m[0]), str(text))
+
+
+def sd_model(code):
+    """What type of Stream Deck a profile is for: its name, or the code as it is when it's not known here."""
+    return sd_typed(code or "Stream Deck")
+
+
 _plugged: dict = {}
 
 
@@ -115,7 +132,7 @@ def sd_devices(sd_dir=None, plugged=None):
             on = f"USB\\VID_{int(vid):04X}&PID_{int(pid):04X}\\{serial.upper()}" in plugged
         except ValueError:
             on = False
-        out[f"{'[connected] ' if on else ''}{model} {cols}x{rows} (e.g. profile '{pname}')"] = (model, did, cols, rows)
+        out[f"{'[connected] ' if on else ''}{sd_model(model)} {cols}x{rows} (e.g. profile '{pname}')"] = (model, did, cols, rows)
     return dict(sorted(out.items(), key=lambda kv: not kv[0].startswith("[connected]")))
 
 
@@ -290,6 +307,17 @@ def sd_profiles(sd_dir=None):
         try:
             out.append((top.parent, json.loads(top.read_text(encoding="utf-8"))))
         except (OSError, ValueError):
+            pass
+    return out
+
+
+def sd_written(sd_dir=None):
+    """When each profile and page was last written: {file: time}. Another answer = Stream Deck changed something."""
+    out, top = {}, (sd_dir or SD_DIR) / "ProfilesV3"
+    for f in (*top.glob("*.sdProfile/manifest.json"), *top.glob("*.sdProfile/Profiles/*/manifest.json")):
+        try:
+            out[f] = f.stat().st_mtime_ns
+        except OSError:  # (going away this moment)
             pass
     return out
 

@@ -407,6 +407,30 @@ gate.set()
 app.pump(1.5)
 cm.peer_browse = real_browse
 ok("closed while asking")
+# its keys change there while the window is open: shown by itself. The picked key stays picked as long as it's as it was
+browse.update(stamp="k1")
+there.stamp, was_watch, cm.PEER_WATCH = (lambda: browse.get("stamp", "")), cm.PEER_WATCH, 0.3
+run(voice)
+held[-1]["on"].set(next(t for t in held[-1]["opts"] if t.startswith(LINKED)))
+on(THERE)
+assert prof_is("Stream") and "Gaming PC (linked computer) - Their XL 8x4" in texts(win()), texts(win())
+grid_ = held[-1]["grid"]
+app.click(grid_.tiles["2,0"])
+assert held[-1]["state"]["key"] == "2,0"
+browse["deck"][0]["pages"][0]["keys"]["0,1"] = {"title": "Brand new", "kind": "Sound", "sounds": [], "uuid": cm.SD_PLAY}
+browse["stamp"] = "k2"
+assert app.wait(lambda: str(grid_.tiles["0,1"].cget("text")).startswith("Brand new"), 20), held[-1]["note"].cget("text")
+assert held[-1]["state"]["key"] == "2,0" and held[-1]["on"].get() == THERE and app.button("Put them there", win()).instate(["!disabled"])
+browse["deck"][0]["pages"][0]["keys"]["2,0"] = dict(RND, title="Others now")
+browse["stamp"] = "k3"
+assert app.wait(lambda: "changed on" in held[-1]["note"].cget("text"), 20), held[-1]["note"].cget("text")
+assert held[-1]["state"]["key"] is None and app.button("Put them there", win()).instate(["disabled"])
+cancel()
+browse.clear()
+browse.update(copy.deepcopy(LIST))
+there.stamp, cm.PEER_WATCH = (lambda: ""), was_watch
+app.pump(1)
+ok("followed")
 # one that calls itself "This PC": its entries can't be taken for this PC's own
 pr = next(p for p in hub["peers"]() if p["id"] == PEER)
 pr["name"] = "This PC"

@@ -14,6 +14,7 @@ from .deck import (
     sd_add_sounds,
     sd_bind,
     sd_devices,
+    sd_typed,
     sd_groups,
     sd_hear,
     sd_keypad,
@@ -492,7 +493,9 @@ def ui_key_picker(box, deck, prof="", page="", title="Backgrounds", changed=lamb
         st.update(key=pos, was=copy.deepcopy(a or None))
         note.config(text="")
         draw()
-    grid = DeckGrid(box, tile, on_click=click)
+    of = ttk.Label(box, style="Field.TLabel")
+    of.pack(anchor="w", pady=(6, 0))
+    grid = DeckGrid(box, tile, on_click=click, named=(of, lambda: src["deck"].get("called", lambda lb: "")(w["prof"].get())))
     grid.frame.pack(anchor="w", pady=6)
     picked = ttk.Label(box, wraplength=640, justify="left")
     picked.pack(anchor="w")
@@ -589,10 +592,11 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
     import tkinter as tk
     from tkinter import ttk
     from .peers import peer_browse, peer_check_files, peer_deck, peer_proposal
+    from .ui_link import deck_again, ui_follow
     mem = {} if mem is None else mem
     none = {"profiles": list, "pages": lambda lb: [], "keys": lambda pf: {}, "grid": lambda lb: (5, 3)}
     root, opts = parent.nametowidget("."), {}  # shown -> (that Stream Deck's keys - None: not asked yet, linked computer)
-    st = {"want": mem.get("on"), "auto": False}
+    st = {"want": mem.get("on") and sd_typed(mem["on"]), "auto": False}
     win = tk.Toplevel(parent)
     win.title("Which key gets these sounds?")
     win.transient(parent.winfo_toplevel())
@@ -636,7 +640,8 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
         if not st["auto"]:
             st["want"] = None
         keys["note"].config(text="")
-        keys["use"](d or none, mem.get("prof", ""), mem.get("page", ""))
+        was = mem.get("prof", "")  # (kept from when profiles were listed by Elgato's code)
+        keys["use"](d or none, was if d and was in d["profiles"]() else sd_typed(was), mem.get("page", ""))
         if peer and not d:
             ask(on.get(), peer)
 
@@ -654,7 +659,32 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
             offer(text, r, peer, {x: x for x in r["devices"]})
             if on.get() == text:
                 set_on(st["want"] if st["want"] in opts else f"{text} - all its Stream Decks")
-        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]())), done)
+        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]()), text), done)
+
+    def again(over):
+        """The linked computer's keys changed there: as they are now. The picked key stays picked if it's as it was."""
+        _, peer = opts[on.get()]
+        at, v, s = on.get(), keys["vars"], keys["state"]
+        base = next(t for t in asks if at.startswith(f"{t} - "))
+
+        def done(r):
+            over()
+            if not win.winfo_exists() or on.get() != at or s["busy"] or isinstance(r, Exception):
+                return
+            prof, page, key, was = v["prof"].get(), v["page"].get(), s["key"], s["was"]
+            for t in [t for t in opts if t.startswith(f"{base} - ")]:
+                del opts[t]
+            offer(base, r, peer, {x: x for x in r["devices"]})
+            set_on(deck_again(opts, at) or f"{base} - all its Stream Decks")
+            keys["use"](opts[on.get()][0], prof, page)
+            if key is None:
+                return
+            if (v["prof"].get(), v["page"].get()) == (prof, page) and (r["keys"](dict(r["pages"](prof))[page]).get(key) or None) == was:
+                s.update(key=key, was=was)
+                keys["draw"]()
+            else:
+                keys["note"].config(text=f"That key changed on {peer['name']} - pick it again.")
+        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]()), base), done)
 
     def devices(r):
         if win.winfo_exists() and not isinstance(r, Exception):  # (asking Windows what's plugged in takes a moment)
@@ -722,6 +752,12 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
         ui_background(root, sd_devices, devices)
     asks = {t: (None, p) for t, p in linked_names(hub).items()} if hub else {}
     opts.update(asks)
+
+    def shown():  # whose keys are shown: followed while they are (an error once the window is gone)
+        d, peer = opts.get(on.get(), (None, None))
+        return peer if win.winfo_viewable() and d and not keys["state"]["busy"] else None
+    if hub:
+        ui_follow(hub, shown, lambda: opts[on.get()][0]["stamp"], again)
     on.trace_add("write", pick)
     last = next((t for t in asks if str(st["want"]).startswith(f"{t} - ")), None)
     set_on(st["want"] if st["want"] in opts else last or next(iter(opts), ""))

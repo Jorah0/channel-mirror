@@ -42,7 +42,7 @@ from .deck import (
     sd_title,
     sd_tune,
 )
-from .peers import PEER_GAP, PEER_NEW, peer_browse, peer_check_files, peer_deck, peer_name, peer_proposal
+from .peers import PEER_GAP, PEER_NEW, deck_called, peer_browse, peer_check_files, peer_deck, peer_name, peer_proposal
 from .dialogs import linked_names, ui_deck_lay, ui_deck_sub, ui_key_dialog
 from .ui import (
     DeckGrid,
@@ -62,7 +62,7 @@ from .ui import (
     ui_empty,
     px,
 )
-from .ui_link import peer_batches
+from .ui_link import deck_again, peer_batches, ui_follow
 
 FAR_WAIT = 15 * 60  # s a linked computer has to answer, until what was sent it counts as not put there
 
@@ -87,7 +87,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
     # toolbar
     bar = ttk.Frame(page, padding=(10, 10, 10, 4))
     bar.pack(fill="x")
-    devices = sd_devices() or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)}
+    ours = lambda found: {f"This PC - {n}": d for n, d in (found or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)}).items()}
+    devices = ours(sd_devices())
     by_id = lambda i: next((x for x, d in devices.items() if i and d[1] == i), None)  # (its label changes when it's unplugged)
     was_dev = by_id(sc.get("device_id")) or (sc.get("device") if sc.get("device") in devices else None)
     k = {"profile": tk.StringVar(value=sc.get("profile", "Soundboard")),
@@ -164,7 +165,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
     kgrid = DeckGrid(gridf, lambda p: tile(p), on_click=lambda p, e: pick_key(one(p)),
                      on_double=lambda p, e: open_key(one(p)),
                      on_menu=lambda p, e: key_menu(one(p), e), on_drop=lambda a, b: swap_keys(one(a), one(b)),
-                     tip=lambda p: tip_for(one(p)))
+                     tip=lambda p: tip_for(one(p)), named=(deckf, lambda: f"Keys: {called()}"))
     kgrid.frame.pack()
     gridf.bind("<Configure>", lambda e: kgrid.fit(*deck_size(), e.width, e.height) and draw())
     ttk.Label(deckf, text="Click a key to select it  -  drag keys to swap them  -  right-click for more",
@@ -224,6 +225,13 @@ def streamdeck_tab(page, cfg, made, deck=None):
     def board():
         """The Stream Decks the keys are of, as the editor or peer_deck reads them (None: there's none, or not asked yet)."""
         return other()["deck"] if other() else deck
+
+    def called():
+        """Whose Stream Deck the keys shown are on, and what type it is."""
+        if st["live"]:
+            return board()["called"](st["live"][0])
+        return deck_called(other()["base"], other()["dev"] or "") if other() else deck_called(
+            "This PC", st["local"].removeprefix("This PC - "))
 
     def there():
         """The profiles there are on the picked Stream Deck."""
@@ -812,7 +820,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         def got(found):
             i, at = local()[1], deck["folder"](onto.get()) if not other() and onto.get() != NEW else None
             devices.clear()
-            devices.update(found or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)})
+            devices.update(ours(found))
             list_devices()
             if st["local"] not in devices:
                 st["local"] = by_id(i) or next(iter(devices))
@@ -842,15 +850,16 @@ def streamdeck_tab(page, cfg, made, deck=None):
         if k["device"].get() not in devices and not other():  # not linked any more
             k["device"].set(st["local"])
 
-    def ask(f, say=""):
+    def ask(f, say="", over=lambda: None):
         """A linked computer's Stream Decks, as they are now: each in the Device list by itself, and all of them. say = told
-        in place of how that went."""
+        in place of how that went; over() = called after it."""
         base, peer, hub = f["base"], peer_now(f), st["hub"]
         if not peer:
-            return
+            return over()
         status.config(text=say or f"Asking {peer['name']} for its Stream Decks...")
 
         def done(r):
+            over()
             if not any(x["base"] == base and x["peer"]["id"] == peer["id"] for x in far.values()):  # unlinked meanwhile
                 return
             if not isinstance(r, Exception) and not r["sets"]:
@@ -864,9 +873,9 @@ def streamdeck_tab(page, cfg, made, deck=None):
                 far.setdefault(f"{base} - {dev or 'all its Stream Decks'}", {"peer": peer, "base": base, "deck": r, "dev": dev})
             list_devices()
             if on:
-                k["device"].set(was if was in far else f"{base} - all its Stream Decks")
+                k["device"].set(deck_again(far, was) or f"{base} - all its Stream Decks")
                 status.config(text=say or f"These are {peer['name']}'s keys: put sounds on them, then Send. Nothing here is changed.")
-        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]())), done)
+        hub["run"](lambda: peer_deck(peer_browse(peer, hub["me"]()), base), done)
 
     def save():
         sc.update({n: x.get() for n, x in k.items()}, device=st["local"], set_kind=set_kind_v.get())
@@ -1156,7 +1165,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         on_page.set(sc.get("page", ""))
         was_on = next((x for x in there() if deck["folder"](x).name == sc.get("onto")), None)
         onto.set(was_on or (there() or [NEW])[0] if "onto" in sc and sc["onto"] or "onto" not in sc and
-                 k["device"].get().startswith("[connected]") else NEW)
+                 k["device"].get().startswith("This PC - [connected]") else NEW)
         deck["listeners"].append(lambda: show_page())
         page.bind("<Map>", lambda e: look())  # what Stream Deck changed while another page was looked at
     draw()
@@ -1173,6 +1182,9 @@ def streamdeck_tab(page, cfg, made, deck=None):
         st["hub"] = hub
         hub["listeners"].append(linked)
         linked()
+        shown = lambda: peer_now(other()) if page.winfo_viewable() and other() and other()["deck"] else None
+        look_ = ui_follow(hub, shown, lambda: other()["deck"]["stamp"], lambda over: ask(other(), str(status.cget("text")), over))
+        page.bind("<Map>", lambda e: page.after_idle(look_), add="+")  # what changed there while another page was looked at
     save.link = link
     save.view = {"grid": kgrid, "device": k["device"], "devices": lambda: [*devices, *far], "folder": kept_v, "saved": sc, "onto": onto, "page": on_page, "kind": kind_v, "title": title_v, "per": per,
                  "set_kind": set_kind_v, "settings": v, "profiles": profiles, "pages": names, "new": NEW,

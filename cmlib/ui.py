@@ -793,9 +793,11 @@ class DeckGrid:
     on_drop(src, dst); tip(pos) gives hover text; key_at() lets other widgets drop things onto keys."""
     shown = weakref.WeakSet()  # every grid, so a Light / Dark switch can redraw them
 
-    def __init__(self, parent, tile, on_click=None, on_double=None, on_menu=None, on_drop=None, tip=None):
+    def __init__(self, parent, tile, on_click=None, on_double=None, on_menu=None, on_drop=None, tip=None, named=None):
+        """named = (what carries its name - a frame or label, f() -> that name): which computer's, which Stream Deck."""
         import tkinter as tk
         DeckGrid.shown.add(self)
+        self.named = named
         self.frame = tk.Frame(parent, bg=UI["bg"])
         self.tile, self.on_click, self.on_double, self.on_menu, self.on_drop, self.tip = (
             tile, on_click, on_double, on_menu, on_drop, tip)
@@ -815,6 +817,8 @@ class DeckGrid:
 
     def draw(self, cols, rows):
         import tkinter as tk
+        if self.named:
+            self.named[0].config(text=self.named[1]())
         if self.size != (cols, rows):  # tiles are kept between draws so double-clicks register
             for w in self.frame.winfo_children():
                 w.destroy()

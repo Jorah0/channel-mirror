@@ -248,7 +248,7 @@ def vts_tab(page, cfg, deck):
         else:
             picks.append(here)
         redraw()
-    grid = DeckGrid(tf, tile, on_click=click)
+    grid = DeckGrid(tf, tile, on_click=click, named=(tf, lambda: f"3. Where the keys go: {deck['called'](v['prof'].get())}"))
     grid.frame.pack(pady=4)
     pick_l = ttk.Label(tf, style="Hint.TLabel", wraplength=430, justify="left")
     pick_l.pack(anchor="w")

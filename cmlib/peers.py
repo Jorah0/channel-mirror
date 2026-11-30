@@ -18,6 +18,7 @@ from .deck import (
     sd_images,
     sd_kind,
     sd_plays_like,
+    sd_typed,
     sd_renew,
     sd_sounds,
     sd_title,
@@ -76,6 +77,7 @@ class LinkServer:
         self.lock, self.fails, self.started, self.sizes = threading.Lock(), {}, {}, {}
         self.peers, self.ask, self.name, self.clock = peers or (lambda: {}), ask, name, time.time
         self.nonces, self.offers, self.pairing, self.reads, self.hits = {}, {}, {}, {}, {}
+        self.stamp = lambda: ""  # another text whenever this PC's Stream Deck keys changed (called on the server's threads)
         self.nonce_file, self.not_before, self.exposed = Path(nonces) if nonces else None, 0, None
         try:  # requests taken before a restart stay taken
             for p, n, t in json.loads(self.nonce_file.read_text()) if self.nonce_file else []:
@@ -228,7 +230,7 @@ class LinkServer:
                     self.reply(200, LINK_PAGE.replace("__TARGETS__", opts).replace("__CODE__", server.code),
                                "text/html; charset=utf-8")
                 elif path == "/peer/hello":
-                    self.json({"name": server.name or "Channel Mirror"})
+                    self.json({"name": server.name or "Channel Mirror", "deck": server.stamp()})
                 elif path in ("/peer/browse", "/peer/fetch", "/peer/library"):
                     info = {"peer": self.auth[0]}
                     if path == "/peer/fetch":
@@ -238,7 +240,7 @@ class LinkServer:
                                             ";") if re.fullmatch(r"\d{1,2},\d{1,2}", k)][:200])
                         except ValueError:
                             return self.reply(400, "Bad request")
-                    key, now = (self.auth[0], path) if path != "/peer/fetch" else None, time.time()  # fetch: new offers
+                    key, now = (self.auth[0], path, server.stamp()) if path != "/peer/fetch" else None, time.time()  # fetch: new offers
                     with server.lock:  # the same read again at once: from memory; a few a minute per linked PC
                         kept = server.reads.get(key)
                         hits = server.hits.setdefault(self.auth[0], [])
@@ -546,6 +548,7 @@ PEER_TARGETS = ("import", "vts", "soundboard", "mirror", "files", "edit", "recor
 # what a computer ticked for it may add to keys here unasked, till the app is started again: sounds, bytes; and the seconds
 # between two times (Stream Deck restarts for each). Beyond that it's asked about here.
 PEER_ADDS, PEER_BYTES, PEER_GAP = 1000, 2 * 1024 ** 3, 10
+PEER_WATCH = 4  # s between looks at whether the keys changed: there, while they're shown here; and here, by Stream Deck
 
 
 PEER_SAFE = {SD_PLAY, SD_STOP, SD_FOLDER, SD_PARENT, SD_VTS_HOTKEY, *(u for u in SD_KINDS.values() if u)}
@@ -810,12 +813,30 @@ def peer_pair(pair, me, name, port):
 
 def peer_hello(peer, me, port=None, timeout=5):
     """The linked computer's own name if it's online and still linked; raises OSError otherwise."""
-    return peer_name(json.loads(peer_call(peer, me, "GET", "/peer/hello", port=port, timeout=timeout)).get("name"))
+    return peer_ping(peer, me, port, timeout)["name"]
+
+
+def peer_stamp(answer):
+    """The stamp in a linked computer's answer ("": an older one's): another text whenever its Stream Deck keys changed."""
+    s = answer.get("deck" if isinstance(answer.get("deck"), str) else "stamp") if isinstance(answer, dict) else ""
+    return peer_name(s, 40) if isinstance(s, str) else ""
+
+
+def peer_ping(peer, me, port=None, timeout=5):
+    """peer_hello, and the stamp of its Stream Deck keys: {"name", "deck"}."""
+    d = json.loads(peer_call(peer, me, "GET", "/peer/hello", port=port, timeout=timeout))
+    return {"name": peer_name(d.get("name")), "deck": peer_stamp(d)}
 
 
 def peer_browse(peer, me, port=None):
-    """Its Stream Deck devices and profiles (pages, keys: names and sound file names only) and VTube Studio models."""
-    return json.loads(peer_call(peer, me, "GET", "/peer/browse", port=port, timeout=PEER_ASK))
+    """Its Stream Deck devices and profiles (pages, keys: names and sound file names only) and VTube Studio models. An older
+    one lists its Stream Decks by Elgato's code: by their type here (a profile's name stays: that's how it's asked for)."""
+    d = json.loads(peer_call(peer, me, "GET", "/peer/browse", port=port, timeout=PEER_ASK))
+    for part, k in (("devices", "name"), ("deck", "device")):
+        for x in d[part] if isinstance(d, dict) and isinstance(d.get(part), list) else ():
+            if isinstance(x, dict) and isinstance(x.get(k), str):
+                x[k] = sd_typed(x[k])
+    return d
 
 
 def peer_send(peer, me, files, target, spec, port=None, progress=None, batch=None):
@@ -1467,9 +1488,15 @@ def peer_mark(key):
         if key else ""
 
 
-def peer_deck(listing):
+def deck_called(computer, device):
+    """What a Stream Deck is called wherever it's shown: which computer's, and what type (device = as that one lists it)."""
+    return f"{computer} - {str(device).replace('[connected] ', '').split(' (e.g. profile')[0] or 'Stream Deck'}"
+
+
+def peer_deck(listing, name="Linked computer"):
     """A linked computer's Stream Deck (what it answered to browse) the way the key window reads this PC's: {"profiles",
-    "pages", "keys", "grid", "device"}, "devices" = its Stream Decks and "sets" = it takes a soundboard's keys. ValueError:
+    "pages", "keys", "grid", "device", "called" = f(profile) -> whose Stream Deck it's on, of what type (name = that
+    computer's)}, "devices" = its Stream Decks, "sets" = it takes a soundboard's keys and "stamp" = of these keys. ValueError:
     it's too old to say what its keys are."""
     import re
     some = lambda x, kind: x if isinstance(x, kind) else kind()
@@ -1508,7 +1535,8 @@ def peer_deck(listing):
                 raise ValueError("It has too many keys to show here")
     return {"profiles": lambda: list(profs), "keys": keys, "grid": grid,
             "pages": lambda lb: [(str(pg.get("name", "")), (lb, i)) for i, pg in enumerate(pages[lb])],
-            "device": lambda lb: str(profs[lb].get("device", "")), "sets": listing.get("sets") is True,
+            "device": lambda lb: str(profs[lb].get("device", "")), "sets": listing.get("sets") is True, "stamp": peer_stamp(listing),
+            "called": lambda lb: deck_called(name, peer_name(profs[lb].get("device", "") if lb in profs else "", 200)),
             "devices": [peer_name(d["name"]) for d in some(listing.get("devices"), list) if isinstance(d, dict) and d.get("name")][:16]}
 
 
