@@ -313,7 +313,7 @@ def music_decode(path, at, alive):
 
 
 class SoundFeed(MusicEngine):
-    """The soundboard feed: sounds Channel Mirror plays (from the OBS tab, or a linked computer allowed to) mixed into
+    """The soundboard feed: sounds Mirradeck plays (from the OBS tab, or a linked computer allowed to) mixed into
     one endless stream like the music one - several at once, silence between them, so OBS never drops it.
     play(path, volume) from any thread; stop() ends every sound. Sinks as MusicEngine's (set_sink)."""
     MAX = 16  # sounds at once: one more ends the oldest

@@ -1,6 +1,6 @@
-# Channel Mirror: Setup and Operations Guide
+# Mirradeck: Setup and Operations Guide
 
-This guide covers every part of Channel Mirror: what each piece is, how to install what it needs, and how to
+This guide covers every part of Mirradeck: what each piece is, how to install what it needs, and how to
 run, test, build, package and release it. For a short user-facing summary, see [README.md](README.md).
 
 **Contents**
@@ -27,6 +27,7 @@ run, test, build, package and release it. For a short user-facing summary, see [
 |------|------------|
 | `channel_mirror.py` | The whole application: audio analysis, channel routing, length/split logic, the Tkinter GUI and the self-test. Kept as one file on purpose. |
 | `build.ps1` | PowerShell script that packages the app into a single `dist\ChannelMirror.exe` using PyInstaller. |
+| `brand/` | `make_icons.py` draws every icon (program, Android app, web); its SVGs, PNGs and a preview. |
 | `icon.ico` | App icon (all sizes 16-256 px). Embedded in the exe and bundled inside it so the window title bar uses it too. |
 | `icon.png` | The same symbol at 128 px, shown on the first-time setup screen. Bundled into the exe. |
 | `README.md` | Short user guide. |
@@ -225,10 +226,13 @@ What `build.ps1` does:
    - `--windowed`: no console window.
    - `--name ChannelMirror`: output file name.
    - `--icon icon.ico`: the exe's own icon in Explorer.
+   - `--version-file`: the name (Mirradeck), version and publisher Windows shows for the exe, from `VERSION`.
    - `--add-data "icon.ico;."`: bundles the icon so the running window can show it too.
    - `--add-data "icon.png;."`: bundles the picture shown on the first-time setup screen.
    - `--clean --noconfirm`: fresh build, overwrite the previous one.
-3. Prints `Built: <path>\dist\ChannelMirror.exe` on success.
+3. Signs the exe with this Windows user's newest valid code-signing certificate called `CN=Jorah0`; says *Not signed*
+   when there is none.
+4. Prints `Built: <path>\dist\ChannelMirror.exe` on success.
 
 If PowerShell refuses to run the script ("running scripts is disabled on this system"), allow local scripts
 for your user once:
@@ -248,9 +252,13 @@ Notes:
 - The exe unpacks itself to a temp folder each time it starts, so the first launch takes a second or two.
 - ffmpeg is **not** bundled (it would add ~200 MB). The exe offers to download it on first start, or finds it on
   PATH / next to the exe (see [2.3](#23-ffmpeg-and-ffprobe)).
-- To change the icon: replace `icon.ico` (keep several sizes, up to 256 px) and regenerate the picture with
-  `ffmpeg -y -i icon.ico -map 0:5 icon.png` (stream 5 = the 128 px frame), then rebuild.
-- A freshly built, unsigned exe can trigger Windows SmartScreen ("Windows protected your PC"). Click
+- To change the icon: edit `brand/make_icons.py`, run `python brand/make_icons.py` (needs Pillow), then rebuild the
+  exe and the Android app. The phone web app paints the same mark itself (`remote_icon` in `cmlib/remote.py`).
+- The certificate: a self-signed one shows who built the exe and that it wasn't changed since, but other PCs don't trust
+  it. For one Windows trusts, get a certificate from a certificate authority (or a signing service) and sign with that.
+- The exe is still called `ChannelMirror.exe`, and its install folder, settings and `channelmirror://` links keep that
+  name too: updates, linked computers and paired phones know the program by it.
+- A freshly built exe can trigger Windows SmartScreen ("Windows protected your PC"). Click
   **More info → Run anyway**. Some antivirus tools also flag PyInstaller onefile exes; rebuilding or adding an
   exception fixes it.
 
@@ -267,13 +275,13 @@ needs nothing else.
 2. Double-click it. Windows may show "Windows protected your PC" because the exe isn't code-signed. Click
    **More info > Run anyway**.
 3. Click **Install**. It goes to `%LOCALAPPDATA%\Programs\ChannelMirror` (per user, no admin rights), with a
-   Start menu entry, an optional desktop shortcut, an optional right-click **Send to > Channel Mirror**, and
+   Start menu entry, an optional desktop shortcut, an optional right-click **Send to > Mirradeck**, and
    an entry in **Settings > Apps > Installed apps**. The installed copy then opens.
 4. On a PC without ffmpeg, click **Install ffmpeg** on the next screen (see [2.3](#23-ffmpeg-and-ffprobe)).
    This happens only once.
 
 - **Update:** run a newer `ChannelMirror.exe` the same way and click **Update**. Settings are kept.
-- **Uninstall:** go to **Settings > Apps > Installed apps > Channel Mirror > Uninstall**. It asks whether to also
+- **Uninstall:** go to **Settings > Apps > Installed apps > Mirradeck > Uninstall**. It asks whether to also
   delete your settings and the downloaded ffmpeg.
 - **Just run it (portable):** click **Just run it** on the install screen (it won't ask again on that PC), or
   start it with `--portable`. A portable folder can carry its own ffmpeg:
@@ -300,26 +308,26 @@ All of these are one-time PowerShell commands, run **from the repo folder**.
 ### 7.1 Desktop shortcut to the exe
 
 ```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Channel Mirror.lnk")
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Mirradeck.lnk")
 $s.TargetPath = "$PWD\dist\ChannelMirror.exe"; $s.Save()
 ```
 
 ### 7.2 Desktop shortcut that runs from source
 
 ```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Channel Mirror.lnk")
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Mirradeck.lnk")
 $s.TargetPath = (Get-Command pythonw).Source; $s.Arguments = "`"$PWD\channel_mirror.py`""; $s.WorkingDirectory = "$PWD"; $s.Save()
 ```
 
 ### 7.3 Right-click → Send to
 
 ```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\SendTo\Channel Mirror.lnk")
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\SendTo\Mirradeck.lnk")
 $s.TargetPath = "$PWD\dist\ChannelMirror.exe"; $s.Save()
 ```
 
-Then in Explorer: select files/folders → right-click → **Send to → Channel Mirror** (on Windows 11, it's under
-**Show more options**). To remove it, delete `Channel Mirror.lnk` from `%APPDATA%\Microsoft\Windows\SendTo`.
+Then in Explorer: select files/folders → right-click → **Send to → Mirradeck** (on Windows 11, it's under
+**Show more options**). To remove it, delete `Mirradeck.lnk` from `%APPDATA%\Microsoft\Windows\SendTo`.
 
 ### 7.4 Drag and drop
 

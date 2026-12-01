@@ -241,17 +241,29 @@ def qr_png(matrix, scale=6, quiet=4):
 
 
 def remote_icon(size):
-    """The web app's icon as PNG bytes: the accent colour, a phone with a sound wave on it."""
-    from .ui import _box, _dot, _paint, _png
+    """The web app's icon as PNG bytes: the program's mark (brand/make_icons.py) - a 5x5 grid of keys lit as an M."""
+    from .ui import _box, _paint, _png
     import numpy as np
-    s = min(size, 192)  # painted up to 192 px (4x4 samples each), then scaled up whole pixels
-    pic = _paint(s, s, [(_box(s / 2, s / 2, s / 2, s / 2, s * 0.22), "#0f6cbd"),
-                        (_box(s / 2, s / 2, s * 0.2, s * 0.32, s * 0.06), "#ffffff"),
-                        (_box(s / 2, s / 2, s * 0.15, s * 0.25, s * 0.02), "#0f6cbd"),
-                        (_dot(s / 2, s * 0.43, s * 0.07), "#ffffff"),
-                        (_box(s / 2, s * 0.6, s * 0.03, s * 0.08, s * 0.015), "#ffffff")])
-    k = -(-size // s)
-    return _png(np.repeat(np.repeat(pic, k, 0), k, 1)[:size, :size])
+    k = -(-size // 256)  # painted up to 256 px (4x4 samples each), then scaled up whole pixels
+    s = size / k
+    key, pitch = _box(0, 0, s * 0.063, s * 0.063, s * 0.03), s * 0.148
+    lit = np.array([[on == "X" for on in row] for row in ("X...X", "XX.XX", "X.X.X", "X...X", "X...X")])
+    col = np.arange(5) + np.zeros((5, 1))
+
+    got = []
+
+    def keys(which):  # every key of one colour in one go: the point moved into its own key's square (once for all)
+        def sdf(x, y):
+            if not got:
+                c, r = (np.clip(np.rint((v[0] if i == 0 else v[:, :1]) / pitch - s / 2 / pitch), -2, 2)
+                        for i, v in enumerate((x, y)))
+                got.extend((key(x - s / 2 - c * pitch, y - s / 2 - r * pitch) <= 0, (r + 2).astype(int), (c + 2).astype(int)))
+            return np.where(got[0] & which[got[1], got[2]], -1, 1)
+        return sdf
+    shapes = [(_box(s / 2, s / 2, s / 2, s / 2, s * 0.225), "#18202f"), (keys(~lit), "#2c3341"),
+              (keys(lit & (col < 2)), "#4cc2ff"), (keys(lit & (col == 2)), "#ffffff"), (keys(lit & (col > 2)), "#ff9447")]
+    pic = _paint(int(s), int(s), shapes)
+    return _png(np.repeat(np.repeat(pic, k, 0), k, 1))
 
 
 # --- the crypto the web app does in JavaScript, with the same answers: SHA-256, HMAC-SHA256, SPAKE2 (peers.pair_*),
@@ -275,7 +287,7 @@ def remote_vectors():
             "proof_a": proof_a, "proof_b": proof_b}
 
 
-# --- the Android app (CM Remote, android/ + build-apk.ps1): a WebView shell that keeps the web app's files itself, so
+# --- the Android app (Mirradeck Remote, android/ + build-apk.ps1): a WebView shell that keeps the web app's files itself, so
 # they're updated from the paired PC (signed answers) and the APK too (only to paired phones, in signed parts)
 APK_NAME = "ChannelMirror-Remote.apk"  # + APK_NAME.json: {"code", "name"} (build-apk.ps1 writes both)
 APK_DIRS = [BUNDLE, ROOT / "dist"]  # the exe's own copy (build.ps1 bundles it), then a build's
@@ -605,7 +617,7 @@ class RemoteServer:
                 got = server.ask(s[4])
                 if not got:
                     return self.reply(403, "Not allowed on the PC.")
-                self.reply(200, json.dumps({"name": peer_name(server.name) or "Channel Mirror", "now": int(
+                self.reply(200, json.dumps({"name": peer_name(server.name) or "Mirradeck", "now": int(
                     time.time())}), "application/json", sign=(s[4]["key"], self.path, nonce))
 
             def api(self, ip):
@@ -628,7 +640,7 @@ class RemoteServer:
                     with server.lock:
                         failed("sig", ip, now)
                     return self.reply(401, json.dumps({"unpaired": True, "error": "This phone isn't paired with "
-                                                       "Channel Mirror (or was removed there) - pair it again."}),
+                                                       "Mirradeck (or was removed there) - pair it again."}),
                                       "application/json")
                 if abs(now - t) > REMOTE_SKEW or t < server.started:  # the phone takes the PC's time - signed, so
                     return self.reply(409, json.dumps({"now": int(now)}), "application/json",  # an answer made up

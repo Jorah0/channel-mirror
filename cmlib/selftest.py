@@ -2141,7 +2141,7 @@ def selftest():
                     assert "too many" in str(e), e
             try:
                 peer_deck({"deck": [{"profile": "Main", "pages": [{"name": "Page 1", "keys": {"0,0": {"title": "x", "kind": "Sound"}}}]}]})
-                raise AssertionError("an older Channel Mirror's answer was taken")
+                raise AssertionError("an older Mirradeck's answer was taken")
             except ValueError as e:
                 assert "update" in str(e), e
         added()
@@ -2211,7 +2211,7 @@ def selftest():
         new_pid = kp2["0,0"]["Settings"]["ProfileUUID"]
         assert new_pid != "abc-1" and list(made_pages) == [new_pid]  # its own copy of the folder page
         assert [s["Settings"]["path"] for s in peer_carried(kp2["0,0"], made_pages)] == [str(mono), str(st)]
-        # the "From Channel Mirror..." picker: only the tool's types, each once, natural order, search, missing marked
+        # the "From Mirradeck..." picker: only the tool's types, each once, natural order, search, missing marked
         groups = {"Outputs": [Path(d) / "b10.wav", mono, Path(d) / "b2.wav", mono, Path(d) / "notes.txt"], "Keys": [st]}
         assert [(g, p.name, ok) for g, p, ok in library_items(groups, LINK_AUDIO)] == [
             ("Outputs", "b2.wav", False), ("Outputs", "b10.wav", False), ("Outputs", "mono.wav", True), ("Keys", "st.wav", True)]
@@ -2302,7 +2302,7 @@ def selftest():
         except ValueError:
             pass
         assert peer_batches("record", {"action": "start"}, []) == [([], {"action": "start"})]
-        # Explorer's Send to > Channel Mirror (linked computers): its files handed to the open app
+        # Explorer's Send to > Mirradeck (linked computers): its files handed to the open app
         assert link_to_peer(["--to-linked", "C:\\a.wav", "D:\\b"]) == "--to-linked\nC:\\a.wav\nD:\\b"
         assert link_to_peer(["C:\\a.wav"]) is None
         # screen recorder: the area on a monitor -> desktop pixels (even sizes for H.264), and the ffmpeg command
@@ -2399,11 +2399,23 @@ def selftest():
         fake_exe = Path(d) / "ChannelMirror-download.exe"
         shutil.copy2(sys.executable, fake_exe)  # any real exe (a shortcut needs a valid icon source)
         # (shortcuts in temp only: the real Start menu / Send to folders are only named, never written)
-        assert shortcut_paths()["sendto_peer"].name == "Channel Mirror (linked computers).lnk"
+        assert shortcut_paths()["sendto_peer"].name == "Mirradeck (linked computers).lnk"
         assert shortcut_paths()["sendto_peer"].parent == shortcut_paths()["sendto"].parent
-        links = {"start": Path(d) / "lnk" / "Channel Mirror.lnk",
-                 "sendto_peer": Path(d) / "lnk" / "Channel Mirror (linked computers).lnk"}
+        # only what people see is called Mirradeck: what updates, linked PCs, phones, OBS scenes and VTube Studio know
+        # the app by stays as it was
+        from . import install as inst, link as lnks, remote as rem, vts as vtube
+        assert (inst.APP_DIR.name, inst.UNINSTALL_KEY.rsplit("\\", 1)[1], lnks.LINK_SCHEME, OUT_SUBDIR,
+                rem.APK_NAME, vtube.VTS_PLUGIN["pluginName"]) == ("ChannelMirror", "ChannelMirror", "channelmirror", "Channel Mirror output",
+                                              "ChannelMirror-Remote.apk", "Channel Mirror")
+        links = {"start": Path(d) / "lnk" / "Mirradeck.lnk",
+                 "sendto_peer": Path(d) / "lnk" / "Mirradeck (linked computers).lnk"}
+        olds = [Path(d) / "lnk" / n for n in ("Channel Mirror.lnk", "Channel Mirror (linked computers).lnk")]
+        app.mkdir()
+        shutil.copy2(fake_exe, app / "ChannelMirror.exe")  # the older version, with its shortcuts
+        for f in olds:
+            inst.make_shortcut(f, app / "ChannelMirror.exe")
         exe = install(fake_exe, app, links, key)
+        assert not any(f.exists() for f in olds)  # an update leaves one shortcut, under the new name
         assert exe == app / "ChannelMirror.exe" and exe.read_bytes() == fake_exe.read_bytes()
         assert links["start"].stat().st_size > 0 and installed(key) == exe
         lnk_args = lambda p: subprocess.run(  # what a shortcut runs with (read back through Windows itself)
@@ -2412,22 +2424,37 @@ def selftest():
         assert lnk_args(links["sendto_peer"]) == "--to-linked" and lnk_args(links["start"]) == ""
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
             assert winreg.QueryValueEx(k, "UninstallString")[0] == f'"{exe}" --uninstall'
+            assert winreg.QueryValueEx(k, "DisplayName")[0] == "Mirradeck"
+        inst.make_shortcut(olds[0], sys.executable)  # the user's own, of that name (README: running from source): kept
+        inst.make_shortcut(olds[1], exe)
+        install(fake_exe, app, links, key)
+        assert [f.exists() for f in olds] == [True, False]
+        inst.make_shortcut(olds[1], exe)
         install(fake_exe, app, {}, key)  # again = update, no error
         uninstall(app, links, key)
         assert not app.exists() and not links["start"].exists() and installed(key) is None
+        assert [f.exists() for f in olds] == [True, False]
         assert not links["sendto_peer"].exists()  # uninstall takes the linked-computers Send to away too
-        dd = Path(d) / "appdata"  # "also delete my data": everything but the CM Remote release key
+        dd = Path(d) / "appdata"  # "also delete my data": everything but the Mirradeck Remote release key
         for f in ("ffmpeg/ffmpeg.exe", "whisper/m.bin", "android/release.p12", "link.token"):
             (dd / f).parent.mkdir(parents=True, exist_ok=True)
             (dd / f).write_text("x")
         real_settings = shared("SETTINGS")
         set_shared("SETTINGS", Path(d) / "uninstall-settings.json")
         shared("SETTINGS").write_text("{}")
+        real_paths = shared("shortcut_paths")
+        mine = Path(d) / "lnk" / "the real one.lnk"
+        mine.write_text("x")
+        set_shared("shortcut_paths", lambda: {"start": mine})  # (never this PC's own, whatever uninstall does)
         try:
             uninstall(app, {}, key, data=True, data_dir=dd)
             assert not shared("SETTINGS").exists()
+            assert mine.exists()  # no shortcuts given: none removed, least of all the installed program's
+            uninstall(app, None, key, data_dir=dd)
+            assert not mine.exists()  # not given = the installed program's
         finally:
             set_shared("SETTINGS", real_settings)
+            set_shared("shortcut_paths", real_paths)
         assert sorted(p.name for p in dd.iterdir()) == ["android"] and (dd / "android" / "release.p12").exists()
         bk = sd_save({pages[0]: {"Controllers": []}}, [new_dir], root, Path(d) / "bk")
         assert json.loads(pages[0].read_text()) == {"Controllers": []}
@@ -2800,7 +2827,7 @@ def obs_selftest(d, write_wav, t):
         assert obs_serve(dict(on, id="b" * 32), "state", {}, run, rate)["ok"]  # per computer
         assert "may not control" in obs_serve(dict(peer, obs="false"), "state", {}, run, ObsRate())["error"]
         feed_add = {"scene": "Main", "name": "x", "url": f"http://10.0.0.7:8767/music/{'a' * 32}/stream.mp3"}
-        assert "its own Channel Mirror links" in obs_serve(dict(on, host="10.0.0.8"), "add_feed", feed_add, run,
+        assert "its own Mirradeck links" in obs_serve(dict(on, host="10.0.0.8"), "add_feed", feed_add, run,
                                                            ObsRate())["error"]  # only the asking PC's own stream
         assert obs_serve(dict(on, host="10.0.0.7"), "add_feed", feed_add, run, ObsRate())["ok"]
         assert obs_serve(on, "state", {}, lambda c, a: {}["boom"], ObsRate()) == {"ok": False, "error": "'boom'"}
@@ -3550,6 +3577,19 @@ def remote_selftest():
     assert set(files) == {"/", "/app.css", "/app.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png",
                           "/icon-192.png", "/icon-512.png"}, set(files)
     assert b"__P__" not in files["/app.js"][1] and b"innerHTML" not in files["/app.js"][1]  # text only, never HTML
+    import struct
+    import zlib
+    for n in (180, 192, 512):  # the whole picture at every size: the tile is as round right as left, the M mirrors
+        png, at, idat = remote_icon(n), 8, b""
+        while at < len(png):
+            size, kind = struct.unpack_from(">I4s", png, at)
+            idat, at = idat + (png[at + 8:at + 8 + size] if kind == b"IDAT" else b""), at + 12 + size
+        rows = np.frombuffer(zlib.decompress(idat), np.uint8).reshape(n, 1 + n * 4)
+        assert not rows[:, 0].any()  # (no row filter: the pixels as they are)
+        pic = rows[:, 1:].reshape(n, n, 4).astype(int)
+        assert abs(pic[..., 3] - pic[:, ::-1, 3]).max() <= 2 and pic[0, 0, 3] == pic[-1, -1, 3] == 0, n
+        mid = pic[n // 2, n // 2, :3]
+        assert mid.min() > 240 and pic[n // 2, n // 5, 2] > 200 > 120 > pic[n // 2, n - n // 5, 2], (n, mid)  # blue | orange
     assert len(remote_icon(512)) > 1000 and json.loads(files["/manifest.webmanifest"][1])["display"] == "standalone"
     # the command list: every command and argument checked, nothing else taken
     assert remote_check("deck.play", {"id": 3, "rev": "0123456789abcdef", "to": "both"})["to"] == "both"

@@ -58,7 +58,7 @@ from .ui_link import peer_batches, ui_follow, ui_incoming, ui_library, ui_propos
 def link_tab(page, cfg, deliver, provide=None, home=None):
     """The Link tab. channelmirror:// links on this PC (set up, make, open), receiving files from other devices on
     the home network (a pairing link with a code; every batch is shown here and placed only when accepted), sending
-    files to another Channel Mirror, and linked computers (paired once for PEER_DAYS days: their proposals are
+    files to another Mirradeck, and linked computers (paired once for PEER_DAYS days: their proposals are
     shown here and handed on with deliver(target, files, proposal, peer) only when accepted). deliver(target,
     files) puts accepted files in that tab. provide = {"browse", "fetch", "library": f(info)} answers a linked
     computer's reads (filled in by the window); provide["jump"] = [(text, f(peer))] opens a tool already pointed at
@@ -104,7 +104,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     # links on this PC
     lf = ttk.LabelFrame(left, text="Links on this PC  (channelmirror://...)")
     lf.pack(fill="x")
-    ttk.Label(lf, text="Clicking a link (in a browser, Discord, a shortcut...) opens Channel Mirror with its files "
+    ttk.Label(lf, text="Clicking a link (in a browser, Discord, a shortcut...) opens Mirradeck with its files "
                        "ready for the chosen tab; you accept them first. A link can also carry web addresses: those "
                        "files are downloaded.", style="Hint.TLabel", wraplength=520, justify="left").pack(anchor="w")
     reg_l = ttk.Label(lf)
@@ -123,7 +123,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             return status.config(text="Links need the app installed (or run from ChannelMirror.exe).")
         link_register(exe)
         show_reg()
-        status.config(text="channelmirror:// links now open Channel Mirror.")
+        status.config(text="channelmirror:// links now open Mirradeck.")
     ttk.Button(rr, text="Set up links", style="Tool.TButton", command=set_up).pack(side="left")
     ttk.Button(rr, text="Remove", style="Tool.TButton", command=lambda: (link_unregister(), show_reg())).pack(
         side="left", padx=6)
@@ -153,7 +153,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
 
     # linked computers: their own tab when there is one
     if home is not None:
-        ttk.Label(home, text=" Linked computers: two Channel Mirrors working together - what's sent waits for someone "
+        ttk.Label(home, text=" Linked computers: two Mirradecks working together - what's sent waits for someone "
                              "to accept it on the other PC, except what's ticked there ", style="Local.TLabel",
                   anchor="w").pack(
             fill="x", padx=12, pady=(10, 0))
@@ -680,7 +680,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                 return None
             if not messagebox.askyesno("Link computers", f"{info['name']} ({info['host']}) wants to link with this "
                                        f"PC for {PEER_DAYS} days.\n\nLinked, it can see this PC's Stream Deck "
-                                       "profiles, VTube Studio models and Channel Mirror files, and send files and "
+                                       "profiles, VTube Studio models and Mirradeck files, and send files and "
                                        "changes here - each one still waits for you to accept it.\n\nLink them?",
                                        parent=page):
                 return None
@@ -688,7 +688,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             keep_peer(dict(p, since=time.time()))
             act(p, "linked")
             save()
-            return {"id": lc["me"], "name": peer_name(v["device"].get()) or "Channel Mirror"}
+            return {"id": lc["me"], "name": peer_name(v["device"].get()) or "Mirradeck"}
         if kind == "renew":
             p = peer_by(info["id"])
             if not p or not messagebox.askyesno("Renew link", f"{p['name']} asks to renew the link for another "
@@ -876,7 +876,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     # send
     sf = ttk.LabelFrame(right, text="Send to another device")
     sf.pack(fill="x", pady=(10, 0))
-    ttk.Label(sf, text="Paste the pairing link the other Channel Mirror shows (Receive, Start).", style="Hint.TLabel"
+    ttk.Label(sf, text="Paste the pairing link the other Mirradeck shows (Receive, Start).", style="Hint.TLabel"
               ).pack(anchor="w")
     ttk.Entry(sf, textvariable=v["dest"], width=52).pack(fill="x", pady=(4, 0))
     s2 = ttk.Frame(sf)
@@ -894,7 +894,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         send_l.config(text=f"{len(send_files)} file(s): " + ", ".join(f.name for f in send_files[:5]) +
                       (" ..." if len(send_files) > 5 else ""))
     ttk.Button(s3, text="Add files...", style="Tool.TButton", command=add_send).pack(side="left")
-    ttk.Button(s3, text="From Channel Mirror...", style="Tool.TButton",
+    ttk.Button(s3, text="From Mirradeck...", style="Tool.TButton",
                command=lambda: add_send(ui_library(page, hub, LINK_EXT))).pack(side="left", padx=(4, 0))
     ttk.Button(s3, text="Clear", style="Tool.TButton",
                command=lambda: (send_files.clear(), send_l.config(text=""))).pack(side="left", padx=4)
@@ -942,7 +942,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         start_b.config(text="Stop receiving")
         v["pair"].set(link_pair_url(link_lan_ip(), st["server"].port, v["code"].get()))
         recv_l.config(text="Receiving. Open the pairing link on the other device. It's plain http on your own "
-                           "network - only use it at home. (Windows may ask once whether Channel Mirror may use the "
+                           "network - only use it at home. (Windows may ask once whether Mirradeck may use the "
                            "network - allow private networks only.)")
         save()
 
@@ -981,7 +981,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         try:
             lk = link_parse(text)
         except ValueError as e:
-            return status.config(text=f"Not a link Channel Mirror can open: {e}")
+            return status.config(text=f"Not a link Mirradeck can open: {e}")
         files = [f for f in lk["files"] if f.is_file() and f.suffix.lower() in LINK_EXT]
         missing = len(lk["files"]) - len(files)
         if not lk["urls"]:

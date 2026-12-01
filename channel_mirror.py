@@ -1,4 +1,4 @@
-"""Channel Mirror - the master file: run this (or the built ChannelMirror.exe).
+"""Mirradeck - the master file: run this (or the built ChannelMirror.exe).
 
 The app lives in cmlib/, one file per part (each file's first line says what it holds); this file loads them and
 reads the command line. Every name of every part is also available here as channel_mirror.<name>, and setting one
@@ -17,16 +17,16 @@ def need_numpy():
     import site
     import subprocess
     venv = sys.prefix != sys.base_prefix  # a venv has no per-user site-packages
-    print("Channel Mirror needs numpy - installing it (once)...", file=sys.stderr)
+    print("Mirradeck needs numpy - installing it (once)...", file=sys.stderr)
     try:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "numpy"] + ([] if venv else ["--user"]),
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.CalledProcessError):
-        why = "Channel Mirror couldn't install numpy. Install it yourself:  python -m pip install numpy"
+        why = "Mirradeck couldn't install numpy. Install it yourself:  python -m pip install numpy"
         if sys.stderr is None:  # pythonw: no console to say it in
             try:
                 import ctypes
-                ctypes.windll.user32.MessageBoxW(None, why, "Channel Mirror", 0x10)
+                ctypes.windll.user32.MessageBoxW(None, why, "Mirradeck", 0x10)
             except (AttributeError, OSError):
                 pass
         sys.exit(why)
@@ -114,7 +114,7 @@ if __name__ == "__main__":
     if _link:  # opened by a link: no other option on that command line counts (a link can't add --uninstall)
         if not link_handover(_link):
             gui()
-    elif link_to_peer(sys.argv[1:]):  # Send to > Channel Mirror (linked computers): to the open app, else a new one
+    elif link_to_peer(sys.argv[1:]):  # Send to > Mirradeck (linked computers): to the open app, else a new one
         if not link_handover(link_to_peer(sys.argv[1:])):
             gui()
     elif "--selftest" in sys.argv:

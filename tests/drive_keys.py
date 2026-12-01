@@ -389,7 +389,7 @@ put("2,0")
 cm.LINK_CAP.update(cap)
 assert win() and "too big" in held[-1]["note"].cget("text") and not batches, held[-1]["note"].cget("text")
 cancel()
-# an older Channel Mirror there: said
+# an older Mirradeck there: said
 for k in browse["deck"][0]["pages"][0]["keys"].values():
     k.pop("uuid")
 run(voice)
@@ -926,7 +926,7 @@ look_there()
 V["page"].set("Page 2")
 assert app.wait(lambda: set(mapped().values()) == {"3,1", "4,1"}, 15) and len(sb.sounds) == 360 and not hub["wait"]
 app.button("Clear all", page).invoke()
-# nothing mapped: said. Refresh asks it again; an older Channel Mirror there, or one that's off: said, nothing can be sent
+# nothing mapped: said. Refresh asks it again; an older Mirradeck there, or one that's off: said, nothing can be sent
 sendb.invoke()
 assert "Nothing to send" in app.boxes.pop()[1] and not batches
 browse["deck"][0]["pages"][1]["keys"]["3,0"] = RND

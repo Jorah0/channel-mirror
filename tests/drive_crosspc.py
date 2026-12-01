@@ -1,4 +1,4 @@
-"""Linked computers, end to end, with two real Channel Mirror apps on this PC only (127.0.0.1, different ports):
+"""Linked computers, end to end, with two real Mirradeck apps on this PC only (127.0.0.1, different ports):
 PC-B is the whole app in this process (driven here); PC-A is the whole app in a second process
 (crosspc_peer.py: answers its questions from a file, logs what it shows and does). Synthetic Stream Deck folders
 and VTube Studio installs only; settings in temp files; Stream Deck is never sent to (its sd_push writes into the
@@ -7,7 +7,7 @@ Covers: pairing (accepted there), the This PC banner on every tool tab, Send the
 the answer shown back here), opening PC-A's Stream Deck (devices, its keys), remote key edits applied there only
 after its accept (not on decline) through its editor and on to its Stream Deck, keys copied both ways (key mover
 across PCs; folders' allowlist), PC-A's VTube Studio backgrounds, Record / Stop there with the file coming back,
-recordings saved to VTube Studio backgrounds here and on PC-A, the From Channel Mirror library (here and PC-A),
+recordings saved to VTube Studio backgrounds here and on PC-A, the From Mirradeck library (here and PC-A),
 reconnecting after an address change, renew, expiry, unlink."""
 import ctypes, functools, json, re, shutil, subprocess, sys, tempfile, threading, time, wave
 import faulthandler  # never stuck: still running after CM_TEST_TIMEOUT s (default 300) -> where it is, exit
@@ -90,7 +90,7 @@ png(b_prof / "FOLD1" / "Images" / "S.png")
 (b_prof / "FOLD1" / "manifest.json").write_text(json.dumps({"Controllers": [{"Type": "Keypad", "Actions": {
     "1,0": dict(cm.sd_play(b_snd, "In Fold"), States=[{"Image": "Images/S.png", "Title": "In Fold"}])
 }}]}))
-sendto_dir = tmp / "send to"  # what Explorer's Send to > Channel Mirror (linked computers) hands over: two sounds
+sendto_dir = tmp / "send to"  # what Explorer's Send to > Mirradeck (linked computers) hands over: two sounds
 sendto_dir.mkdir()
 cm.SD_DIR, cm.SD_BACKUPS, cm.OBS_DIR = tmp / "B_SD", tmp / "B_backups", tmp / "B_obs"
 b_vts = make_vts(tmp / "B_VTS", "Fox")
@@ -122,7 +122,7 @@ cm.recorder_tab = lambda *a, **k: held.setdefault("rec", real["recorder_tab"](*a
 cm.vts_tab = lambda *a, **k: held.setdefault("vts", real["vts_tab"](*a, **k))
 cm.import_tab = lambda *a, **k: held.setdefault("imp", real["import_tab"](*a, **k))
 cm.music_tab = lambda *a, **k: held.setdefault("music", real["music_tab"](*a, **k))
-sendtos = []  # the Send to > Channel Mirror (linked computers) windows
+sendtos = []  # the Send to > Mirradeck (linked computers) windows
 cm.ui_send_linked = lambda *a, **k: sendtos.append(real["ui_send_linked"](*a, **k)) or sendtos[-1]
 popped = []
 tk.Menu.tk_popup = lambda m, x, y, entry="": popped.append(m)  # right-click menus: built, not shown
@@ -199,7 +199,7 @@ def tour():
                        w.cget("style") == "Local.TLabel" for w in walk(tabs[name])), name
         assert "No linked computers yet" in bar["Channel Mirror"]["note"].cget("text")
         print("banner + first-time hint on every tool tab ok")
-        # started from Send to > Channel Mirror (linked computers): the chooser opens with its files (no PC linked yet)
+        # started from Send to > Mirradeck (linked computers): the chooser opens with its files (no PC linked yet)
         wait(lambda: sendtos, 20, "Send to chooser at start")
         first = sendtos[0]
         assert "No linked computers yet" in first["status"].cget("text")
@@ -255,7 +255,7 @@ def tour():
             a_answers(answer)
             if add:
                 lib_picks[:] = files
-                btn(bar[name]["bar"], "From Channel Mirror...").invoke()
+                btn(bar[name]["bar"], "From Mirradeck...").invoke()
             elif files:
                 lib_picks[:] = files
             btn(bar[name]["bar"], "Send there").invoke()
@@ -278,7 +278,7 @@ def tour():
         print("Send there from 5 tabs ok; accepted / declined shown back here:", bar["Channel Mirror"]["note"].cget("text"))
         # what can't go is refused up front, by name
         lib_picks[:] = [tmp / "b stars.png"]
-        btn(bar["Stream Deck soundboard"]["bar"], "From Channel Mirror...").invoke()  # not a sound: not added
+        btn(bar["Stream Deck soundboard"]["bar"], "From Mirradeck...").invoke()  # not a sound: not added
         fake = tmp / "fake.wav"
         fake.write_bytes(b"MZ" + bytes(100))
         vt = held["vts"]
@@ -400,7 +400,7 @@ def tour():
              "recording in PC-A's VTS backgrounds")
         print("recordings to VTube Studio backgrounds here and on PC-A ok")
 
-        # the From Channel Mirror library: this PC's groups, and PC-A's (fetched and checked)
+        # the From Mirradeck library: this PC's groups, and PC-A's (fetched and checked)
         groups = hub["library"]()
         assert {p.name for p in groups["VTube Studio backgrounds"]} >= {"Fox sky.png"}
         items = cm.library_items(groups, cm.LINK_AUDIO)
@@ -431,7 +431,7 @@ def tour():
         def answered():
             return len([x for x in a_log() if "answered" in x])
 
-        # Explorer's Send to > Channel Mirror (linked computers) while the app is open: handed over, a chooser here
+        # Explorer's Send to > Mirradeck (linked computers) while the app is open: handed over, a chooser here
         n0 = answered()
         threading.Thread(target=handovers[0], args=(f"{cm.LINK_TO_PEER}\n{sendto_dir}\n{bg}",)).start()
         wait(lambda: len(sendtos) > 1, 15, "chooser from a hand-over")
@@ -449,7 +449,7 @@ def tour():
 
         # right-click "Send to PC-A" on the tabs' file lists: the selected files, with that tab's proposal
         lib_picks[:] = [b_snd]
-        btn(bars[str(tabs["Music player"])]["bar"], "From Channel Mirror...").invoke()
+        btn(bars[str(tabs["Music player"])]["bar"], "From Mirradeck...").invoke()
         rec_rows = [i for i in held["rec"]["list"].get_children() if Path(i).is_file()]
         sb_tree = next(x for x in walk(tabs["Stream Deck soundboard"]) if isinstance(x, ttk.Treeview))
         for tab, tree, row, expect in (
@@ -612,7 +612,7 @@ def tour():
         many = tmp / "many"
         many.mkdir()
         lib_picks[:] = [wav(many / f"m{i:03d}.wav", 80) for i in range(201)]
-        btn(bar["Import to folders"]["bar"], "From Channel Mirror...").invoke()
+        btn(bar["Import to folders"]["bar"], "From Mirradeck...").invoke()
         total = len(held["imp"]["files"])
         assert total > 200, total
         n0 = answered()

@@ -1,4 +1,4 @@
-"""OBS: a websocket client for OBS on this PC (obs-websocket 5), and the fixed list of commands Channel Mirror runs there."""
+"""OBS: a websocket client for OBS on this PC (obs-websocket 5), and the fixed list of commands Mirradeck runs there."""
 import base64
 import hashlib
 import json
@@ -249,7 +249,7 @@ class ObsClient:
         self._send(1, json.dumps({"op": 1, "d": ident}).encode())
         op, d = self._message()
         if op != 2:
-            raise ValueError("OBS didn't accept Channel Mirror")
+            raise ValueError("OBS didn't accept Mirradeck")
         s.settimeout(None)  # from now on: waits as long as OBS is quiet (close() ends it)
         self.connected = True
 
@@ -281,7 +281,7 @@ class ObsClient:
             ev.set()  # whoever waits: no answer is coming
 
 
-# --- the commands: the only things Channel Mirror (and a linked computer allowed to) asks OBS to do ---
+# --- the commands: the only things Mirradeck (and a linked computer allowed to) asks OBS to do ---
 def _name(x):
     if not isinstance(x, str) or not x.strip() or len(x) > 256 or not x.isprintable():
         raise ValueError("A name of a scene or source isn't plain text (256 characters at most)")
@@ -311,12 +311,12 @@ def _one(*ok):
 
 
 def obs_feed_url(x):
-    """A link OBS may be pointed at by a linked computer: only a Channel Mirror stream / overlay on the home network
+    """A link OBS may be pointed at by a linked computer: only a Mirradeck stream / overlay on the home network
     (http://<home-network address>:<port>/music/<token>/stream.mp3 or /now) - never a file, a website or anything else."""
     m = re.fullmatch(r"http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})/music/[0-9a-f]{32}/(stream\.mp3|now)", str(x),
                      re.ASCII)
     if not isinstance(x, str) or not m or not link_private(m[1]) or not 0 < int(m[2]) < 65536:
-        raise ValueError("Only a Channel Mirror stream link on the home network can go into OBS")
+        raise ValueError("Only a Mirradeck stream link on the home network can go into OBS")
     return x
 
 
@@ -329,7 +329,7 @@ OBS_COMMANDS = {  # name -> {argument: its check}; every argument is required, n
     "media": {"input": _name, "action": _one(*OBS_MEDIA)},
     "output": {"output": _one(*OBS_OUTPUTS), "action": _one("start", "stop")},
     "add_feed": {"scene": _name, "name": _name, "url": obs_feed_url},
-    "feed_play": {"sound": _name},  # the soundboard feed (Channel Mirror's own, not an OBS request)
+    "feed_play": {"sound": _name},  # the soundboard feed (Mirradeck's own, not an OBS request)
     "feed_stop": {},
 }
 
@@ -337,7 +337,7 @@ OBS_COMMANDS = {  # name -> {argument: its check}; every argument is required, n
 def obs_check(cmd, args):
     """A command checked against its strict form -> its arguments (ValueError saying what's wrong otherwise)."""
     if not isinstance(cmd, str) or cmd not in OBS_COMMANDS:
-        raise ValueError(f"Not an OBS command Channel Mirror runs: {str(cmd)[:30]!r}")
+        raise ValueError(f"Not an OBS command Mirradeck runs: {str(cmd)[:30]!r}")
     form = OBS_COMMANDS[cmd]
     if not isinstance(args, dict) or set(args) != set(form):
         raise ValueError(f"The OBS command '{cmd}' takes exactly: {', '.join(form) or 'nothing'}")
@@ -557,7 +557,7 @@ def obs_serve(peer, cmd, args, run, rate):
     try:
         args = obs_check(cmd, args)
         if cmd == "add_feed" and urlsplit(args["url"]).hostname != peer.get("host"):
-            raise ValueError("A linked computer can only add its own Channel Mirror links to OBS")
+            raise ValueError("A linked computer can only add its own Mirradeck links to OBS")
     except ValueError as e:
         return {"ok": False, "error": str(e)}
     if not rate.ok(peer.get("id")):

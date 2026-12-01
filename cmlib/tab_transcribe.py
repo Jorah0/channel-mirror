@@ -183,7 +183,7 @@ def transcribe_tab(page, cfg):
         return st["engine"]
 
     def get_engine():
-        """Download the full ffmpeg build (with whisper) into Channel Mirror's own folder, then start."""
+        """Download the full ffmpeg build (with whisper) into Mirradeck's own folder, then start."""
         if not messagebox.askyesno("Transcribe", "This PC's ffmpeg can't transcribe (it has no whisper filter).\n\n"
                                    "Download one that can? About 105 MB from gyan.dev's releases on GitHub (the Windows "
                                    f"build linked from ffmpeg.org), checked, and saved to\n{FFMPEG_DIR}\n\n"
@@ -203,7 +203,7 @@ def transcribe_tab(page, cfg):
             import shutil
             other = shutil.which("ffmpeg")  # another ffmpeg is found first (e.g. one put beside ChannelMirror.exe)
             engine_l.config(text=f"The downloaded ffmpeg is in {FFMPEG_DIR}, but this one is used first and can't "
-                                 f"transcribe:\n{other}\nRemove or replace it, then restart Channel Mirror.")
+                                 f"transcribe:\n{other}\nRemove or replace it, then restart Mirradeck.")
             show_status()
             messagebox.showerror("Transcribe", engine_l.cget("text"), parent=page)
         ui_background(page, lambda: download_ffmpeg(lambda m: None), got)

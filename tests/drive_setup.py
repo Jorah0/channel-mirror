@@ -142,7 +142,7 @@ def tour1():
         assert cm.SD_DIR == sd and cell(page, "sd_dir", ttk.Label).cget("text") == "✓ Found"
         assert str(cell(page, "sd_dir", ttk.Button, "Auto").cget("state")) == "normal"
         assert "Restart" in next(w for w in walk(page) if isinstance(w, ttk.Label)
-                                 and "Restart Channel Mirror" in str(w.cget("text"))).cget("text")
+                                 and "Restart Mirradeck" in str(w.cget("text"))).cget("text")
         # ffmpeg folder: first on PATH, then Auto takes it away again
         answers.append(str(ff))
         cell(page, "ffmpeg", ttk.Button, "Browse...").invoke()
@@ -170,9 +170,9 @@ def tour1():
         r.deiconify()
         r.update()
         assert cm.startup_get() is None
-        check(page, "Start Channel Mirror when Windows starts")
+        check(page, "Start Mirradeck when Windows starts")
         assert "--minimized" in cm.startup_get() and "channel_mirror.py" in cm.startup_get(), cm.startup_get()
-        check(page, "Start Channel Mirror when Windows starts")
+        check(page, "Start Mirradeck when Windows starts")
         assert cm.startup_get() is None
         # Restart: closes like the close button (settings saved), then starts the app again
         next(b for b in walk(page) if isinstance(b, ttk.Button) and b.cget("text") == "Restart now").invoke()

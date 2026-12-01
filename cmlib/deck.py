@@ -944,7 +944,7 @@ def sd_bind(kp, key, acts, cols, rows, inside=None, new="folder", title="Backgro
         raise ValueError("That key does something else - pick a folder, a randomizer or an empty key")
     have = sd_random_list(a, kind)
     if have is None:
-        raise ValueError("That key is laid out in a way Channel Mirror doesn't know, so it's left as it is")
+        raise ValueError("That key is laid out in a way Mirradeck doesn't know, so it's left as it is")
     put = fresh(have)
     if put:
         a["Actions"] = a.get("Actions") or [{}]

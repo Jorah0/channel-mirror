@@ -865,7 +865,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
             if not any(x["base"] == base and x["peer"]["id"] == peer["id"] for x in far.values()):  # unlinked meanwhile
                 return
             if not isinstance(r, Exception) and not r["sets"]:
-                r = ValueError("Channel Mirror is older there - update it first")
+                r = ValueError("Mirradeck is older there - update it first")
             if isinstance(r, Exception):
                 return status.config(text=say or f"Couldn't ask {peer['name']}: {r}")
             was, on = k["device"].get(), other() and other()["base"] == base

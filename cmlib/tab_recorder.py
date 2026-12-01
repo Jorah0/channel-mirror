@@ -80,7 +80,7 @@ def recorder_tab(page, cfg):
     ttk.Label(r4, text="Frames per second").pack(side="left")
     ttk.Combobox(r4, textvariable=v["fps"], values=("15", "24", "30", "60"), width=5).pack(side="left", padx=6)
     ttk.Checkbutton(r4, text="Show the mouse pointer", variable=v["mouse"]).pack(side="left", padx=14)
-    ttk.Checkbutton(r4, text="Minimize Channel Mirror while recording", variable=v["hide"]).pack(side="left")
+    ttk.Checkbutton(r4, text="Minimize Mirradeck while recording", variable=v["hide"]).pack(side="left")
     r5 = ttk.Frame(hf)
     r5.pack(fill="x", pady=(8, 0))
     ttk.Label(r5, text="Save to folder").pack(side="left")

@@ -23,6 +23,8 @@ def shown():
     return nb.tab(nb.select(), "text")
 
 
+assert root.title() == f"Mirradeck {cm.VERSION}", root.title()  # the program's name; its first tool keeps its own
+assert "Mirradeck" in [str(w.cget("text")) for w in app.walk(side) if isinstance(w, ttk.Label)]
 order = [name(w) for w in items]
 assert sorted(order) == sorted(pages) and len(order) == len(pages), order  # every page once
 assert order[-1] == "Setup" and order[:3] == ["Channel Mirror", "Music player", "Transcribe"], order

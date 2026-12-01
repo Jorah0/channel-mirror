@@ -1,4 +1,4 @@
-﻿# Builds dist\ChannelMirror-Remote.apk: the phone remote as an Android app (CM Remote, android\), no Gradle - javac, d8,
+﻿# Builds dist\ChannelMirror-Remote.apk: the phone remote as an Android app (Mirradeck Remote, android\), no Gradle - javac, d8,
 # aapt2, zipalign, apksigner from a JDK 17+ and the Android SDK. Run from this folder:  .\build-apk.ps1
 # The release key is made once in %LOCALAPPDATA%\ChannelMirror\android\ (never in the repo), its password sealed for
 # this Windows user (DPAPI). BACK THAT FOLDER UP: without the key, installed phones can't be updated.

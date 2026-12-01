@@ -31,7 +31,7 @@ OBS_NEW = "(a new source in the scene)"
 def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: []):
     """The OBS tab: OBS on this PC through its websocket server (or a linked computer's OBS, when that PC allows this
     one) - scenes, the sources in the scene (show / hide), the audio mixer (mute, volume), media sources (play, pause,
-    restart, stop), streaming / recording / virtual camera; the feeds Channel Mirror plays (the Music player's stream
+    restart, stop), streaming / recording / virtual camera; the feeds Mirradeck plays (the Music player's stream
     and the soundboard feed: sounds played here mixed into one endless stream) with links and Add to OBS; files to OBS.
     music = the Music player tab's handles; sounds() = the soundboard's files (what the feed may play, by name). deck =
     the editor's shared API, made = the files written this session (both for the Recordings window). own() = the folders
@@ -167,7 +167,7 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
     mix.pack(fill="both", expand=True)
 
     # feeds and files
-    ff = box(cols[2], "Feeds for OBS  (what Channel Mirror plays)")
+    ff = box(cols[2], "Feeds for OBS  (what Mirradeck plays)")
     r = row(ff, pady=0)
     ttk.Label(r, text="Music", width=11).pack(side="left")
     ttk.Entry(r, textvariable=music["vars"]["stream"], state="readonly", width=14).pack(side="left", fill="x",
@@ -474,7 +474,7 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
             ("Sounds, videos and pictures", pat), ("All files", "*.*")])]
         if not files:
             return None
-        spec = {"scene": scene, "name": clean_name(files[0].stem, 80) or "Channel Mirror"} if into in ("", OBS_NEW) \
+        spec = {"scene": scene, "name": clean_name(files[0].stem, 80) or "Mirradeck"} if into in ("", OBS_NEW) \
             else {"input": into}
         try:
             spec = peer_proposal("obs", spec, len(files))
@@ -519,7 +519,7 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
     def phone(cmd, args):
         """This PC's OBS for a paired phone (from the phone remote's server thread): a command of the fixed list."""
         if st["client"] is None or not st["client"].connected:
-            raise ValueError("OBS isn't connected on the PC - connect it on Channel Mirror's OBS page")
+            raise ValueError("OBS isn't connected on the PC - connect it on Mirradeck's OBS page")
         return here(cmd, obs_check(cmd, args))
 
     def remote(info):

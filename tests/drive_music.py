@@ -3,7 +3,7 @@ process), on this PC only (127.0.0.1): playlists built through the UI (new / add
 duplicate / delete / move / remove / export + import .m3u8), playing (local output STUBBED: nothing is heard),
 seek / pause / next / repeat, sharing to OBS bound to 127.0.0.1 - the stream read with urllib and checked to keep
 coming across a song change and a pause and to decode as MP3 - the overlay and now.json, a wrong token and an old
-link 404, then a song pulled from PC-A's playlists (From Channel Mirror..., fetched and checked) and played, and a
+link 404, then a song pulled from PC-A's playlists (From Mirradeck..., fetched and checked) and played, and a
 playlist sent to PC-A (accepted there -> a new playlist there). Synthetic Stream Deck / VTube Studio folders; settings
 and the now-playing file in temp; Stream Deck never sent to.
 Usage: python -u drive_music.py <repo>"""
@@ -392,7 +392,7 @@ def tour():
 
         def drive_library():
             w = next((x for x in walk(r) if isinstance(x, tk.Toplevel)
-                      and x.title() == "Pick from Channel Mirror"), None)
+                      and x.title() == "Pick from Mirradeck"), None)
             if w is None:
                 return r.after(100, drive_library)
             if "set" not in lib:
@@ -406,7 +406,7 @@ def tour():
             tv.selection_set(tv.get_children(grp)[0])
             btn(w, "Add").invoke()
         r.after(200, drive_library)
-        btn(bars[str(mus)]["bar"], "From Channel Mirror...").invoke()
+        btn(bars[str(mus)]["bar"], "From Mirradeck...").invoke()
         assert lib.get("rows") == ["a_song_from_pc_a.wav"], lib
         got_files = M["files"]()
         assert len(got_files) == 1 and got_files[0].is_relative_to(cm.LINK_INBOX / "Received"), got_files

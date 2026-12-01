@@ -92,7 +92,7 @@ def sd_editor_tab(page, cfg, made=()):
 
     if not (SD_DIR / "ProfilesV3").is_dir():
         ttk.Label(page, text="No local Stream Deck install found (looked in %APPDATA%\\Elgato\\StreamDeck).\n"
-                             "Install the Stream Deck app, then reopen Channel Mirror.", justify="left"
+                             "Install the Stream Deck app, then reopen Mirradeck.", justify="left"
                   ).pack(padx=20, pady=20, anchor="w")
         return
     plugged = sd_connected()
@@ -751,7 +751,7 @@ def sd_editor_tab(page, cfg, made=()):
 
     def new_key(pos):
         files = ui_pick_sounds(page, f"Sound(s) for key {pos_label(pos)}",
-                               initialdir=cfg.get("out_dir") or None)  # where Channel Mirror saved its generated files
+                               initialdir=cfg.get("out_dir") or None)  # where Mirradeck saved its generated files
         got = ui_new_key_dialog(page, files) if files else None
         if not got:
             return
@@ -1447,7 +1447,7 @@ def sd_editor_tab(page, cfg, made=()):
         ui_background(page, work, got)
 
     def put_files(files):
-        """Sounds picked elsewhere (From Channel Mirror...) onto the selected key: a new key, or added to it."""
+        """Sounds picked elsewhere (From Mirradeck...) onto the selected key: a new key, or added to it."""
         files = [f for f in map(Path, files) if f.suffix.lower() in AUDIO_EXT]
         if not files:
             return

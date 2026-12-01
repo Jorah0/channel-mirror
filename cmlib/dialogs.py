@@ -906,7 +906,7 @@ def ui_obs_recordings(page, hub, deck, client, oc, made, private):
         def done(got):
             st["busy"] = False
             good, bad = got if not isinstance(got, Exception) else ([], [str(got)])
-            made.extend(good)  # offered to the soundboard and "From Channel Mirror..." too
+            made.extend(good)  # offered to the soundboard and "From Mirradeck..." too
             if win.winfo_exists():
                 go.state(["!disabled"])
             said = f"{len(good)} wav file(s) in {out}." + (" Not converted: " + "; ".join(bad[:5]) + (

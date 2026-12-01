@@ -124,7 +124,7 @@ app.api("obs")["control"](None)
 page = app.tab("Linked computers")
 print("open: a deck (its profiles only), a profile, a model, OBS ok")
 
-# it won't show its OBS (not ticked there): said, the rest is shown. An older Channel Mirror (no deck per profile), and
+# it won't show its OBS (not ticked there): said, the rest is shown. An older Mirradeck (no deck per profile), and
 # an answer that isn't what it should be: shown as far as it goes, never an error
 answers["obs"] = {"ok": False, "error": "That computer may not control OBS here"}
 look()

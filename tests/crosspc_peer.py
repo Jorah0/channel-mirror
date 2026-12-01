@@ -1,4 +1,4 @@
-"""PC-A for drive_crosspc.py: the whole Channel Mirror app in its own process, on this PC only (127.0.0.1), with a
+"""PC-A for drive_crosspc.py: the whole Mirradeck app in its own process, on this PC only (127.0.0.1), with a
 synthetic Stream Deck folder and VTube Studio install. Questions are answered from <work>/answers.json (a list:
 true / false, popped per question; empty = accept); what it shows and does is logged to <work>/a_log.jsonl.
 Usage: crosspc_peer.py <repo> <work>"""

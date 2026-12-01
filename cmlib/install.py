@@ -20,7 +20,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # programs Windows s
 
 
 def startup_get():
-    """The command Windows runs at sign-in for Channel Mirror, or None."""
+    """The command Windows runs at sign-in for Mirradeck, or None."""
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -30,7 +30,7 @@ def startup_get():
 
 
 def startup_set(cmd):
-    """Start Channel Mirror when Windows starts: cmd = the command (a list), or None = don't."""
+    """Start Mirradeck when Windows starts: cmd = the command (a list), or None = don't."""
     import winreg
     if cmd:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -45,7 +45,7 @@ def startup_set(cmd):
 
 def shortcut_paths():
     """Where install() puts shortcuts: {"start", "desktop", "sendto", "sendto_peer"} -> .lnk path (per user, no admin
-    needed). sendto_peer = Send to > Channel Mirror (linked computers): its files go to a linked computer."""
+    needed). sendto_peer = Send to > Mirradeck (linked computers): its files go to a linked computer."""
     import winreg
     roaming = Path(os.environ.get("APPDATA") or Path.home())
     try:  # the real Desktop (often moved into OneDrive)
@@ -54,10 +54,21 @@ def shortcut_paths():
             desktop = Path(os.path.expandvars(winreg.QueryValueEx(k, "Desktop")[0]))
     except OSError:
         desktop = Path.home() / "Desktop"
-    return {"start": roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Channel Mirror.lnk",
-            "desktop": desktop / "Channel Mirror.lnk",
-            "sendto": roaming / "Microsoft" / "Windows" / "SendTo" / "Channel Mirror.lnk",
-            "sendto_peer": roaming / "Microsoft" / "Windows" / "SendTo" / "Channel Mirror (linked computers).lnk"}
+    return {"start": roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Mirradeck.lnk",
+            "desktop": desktop / "Mirradeck.lnk",
+            "sendto": roaming / "Microsoft" / "Windows" / "SendTo" / "Mirradeck.lnk",
+            "sendto_peer": roaming / "Microsoft" / "Windows" / "SendTo" / "Mirradeck (linked computers).lnk"}
+
+
+def drop_old_shortcut(lnk, exe):
+    """Remove the shortcut versions before the program was called Mirradeck put where lnk is - only one to the installed
+    exe (a shortcut names it as its icon, in UTF-16): the user's own of that name stays."""
+    old = Path(lnk).with_name(Path(lnk).name.replace("Mirradeck", "Channel Mirror"))
+    try:
+        if str(exe).encode("utf-16-le").lower() in old.read_bytes().lower():
+            old.unlink()
+    except OSError:  # none there, or it can't be read: left
+        pass
 
 
 def make_shortcut(lnk, target, args=""):
@@ -83,8 +94,9 @@ def install(src, app_dir=APP_DIR, links=None, reg_key=UNINSTALL_KEY):
         shutil.copy2(src, exe)
     for k, lnk in (links or {}).items():
         make_shortcut(lnk, exe, LINK_TO_PEER if k == "sendto_peer" else "")  # it opens the linked-PC chooser
+        drop_old_shortcut(lnk, exe)
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_key) as k:
-        for name, val in (("DisplayName", "Channel Mirror"), ("DisplayVersion", VERSION), ("Publisher", "Jorah0"),
+        for name, val in (("DisplayName", "Mirradeck"), ("DisplayVersion", VERSION), ("Publisher", "Jorah0"),
                           ("DisplayIcon", f"{exe},0"), ("InstallLocation", str(app_dir)),
                           ("UninstallString", f'"{exe}" --uninstall'), ("QuietUninstallString", f'"{exe}" --uninstall --quiet')):
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, val)
@@ -109,11 +121,12 @@ def installed(reg_key=UNINSTALL_KEY):
 def uninstall(app_dir=APP_DIR, links=None, reg_key=UNINSTALL_KEY, data=False, data_dir=None):
     """Remove shortcuts, the Windows entry and the program folder (deleted once this process exits, since a
     running exe can't delete itself). data=True also removes settings and the downloaded ffmpeg etc. - but never
-    data_dir\\android (the CM Remote release key: lost, installed phones could never be updated again)."""
+    data_dir\\android (the Mirradeck Remote release key: lost, installed phones could never be updated again)."""
     from .link import link_registered, link_unregister  # a later part: imported when used
     import winreg
-    for lnk in (links or shortcut_paths()).values():
+    for lnk in (shortcut_paths() if links is None else links).values():  # {} = none, not the real ones
         Path(lnk).unlink(missing_ok=True)
+        drop_old_shortcut(lnk, app_dir / "ChannelMirror.exe")
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, reg_key)
     except OSError:
@@ -159,7 +172,7 @@ def offer_install(root, cfg):
     have = installed()
     if not have and cfg.get("portable"):
         return False  # the user chose "just run it" before
-    root.title("Channel Mirror - install")
+    root.title("Mirradeck - install")
     frame = tk.Frame(root, padx=28, pady=22)
     frame.pack()
     try:
@@ -168,14 +181,14 @@ def offer_install(root, cfg):
         frame.img = img
     except tk.TclError:
         pass
-    tk.Label(frame, text=f"Channel Mirror {VERSION}", font=("Segoe UI", 14, "bold")).pack(pady=(10, 6))
+    tk.Label(frame, text=f"Mirradeck {VERSION}", font=("Segoe UI", 14, "bold")).pack(pady=(10, 6))
     tk.Label(frame, justify="left", wraplength=440, text=(
         f"An installed copy was found. Update it with this version?\n\n{have}" if have else
-        "Install Channel Mirror on this computer? It goes in your user folder (no admin rights needed), "
+        "Install Mirradeck on this computer? It goes in your user folder (no admin rights needed), "
         f"gets a Start menu entry and an uninstaller in Windows Settings > Apps.\n\n{APP_DIR}")).pack()
     opts = {"desktop": tk.BooleanVar(value=True), "sendto": tk.BooleanVar(value=True)}
     tk.Checkbutton(frame, text="Desktop shortcut", variable=opts["desktop"]).pack(anchor="w", pady=(10, 0))
-    tk.Checkbutton(frame, text='Right-click "Send to > Channel Mirror" (and "...(linked computers)") for files and '
+    tk.Checkbutton(frame, text='Right-click "Send to > Mirradeck" (and "...(linked computers)") for files and '
                               'folders',
                    variable=opts["sendto"]).pack(anchor="w")
     result = tk.StringVar()
@@ -201,9 +214,10 @@ def offer_install(root, cfg):
         for k, p in paths.items():  # unticked on an update = take that shortcut away
             if k not in links:
                 p.unlink(missing_ok=True)
+                drop_old_shortcut(p, APP_DIR / "ChannelMirror.exe")
         exe = install(here, links=links)
     except (OSError, subprocess.SubprocessError) as e:
-        messagebox.showerror("Install", f"Couldn't install:\n{e}\n\nIf Channel Mirror is open, close it and try again.")
+        messagebox.showerror("Install", f"Couldn't install:\n{e}\n\nIf Mirradeck is open, close it and try again.")
         return False
     subprocess.Popen([str(exe), *[a for a in sys.argv[1:] if a != "--portable"]], close_fds=True)
     return True
@@ -213,7 +227,7 @@ def first_run_setup(root):
     """Shown in the main window when ffmpeg isn't found: offer to download it. True once ffmpeg is usable."""
     import tkinter as tk
 
-    root.title("Channel Mirror - first-time setup")
+    root.title("Mirradeck - first-time setup")
     frame = tk.Frame(root, padx=28, pady=22)
     frame.pack()
     try:
@@ -222,9 +236,9 @@ def first_run_setup(root):
         frame.img = img  # keep a reference or Tk drops the picture
     except tk.TclError:
         pass
-    tk.Label(frame, text="Welcome to Channel Mirror", font=("Segoe UI", 14, "bold")).pack(pady=(10, 6))
+    tk.Label(frame, text="Welcome to Mirradeck", font=("Segoe UI", 14, "bold")).pack(pady=(10, 6))
     msg = tk.Label(frame, justify="left", wraplength=440, text=(
-        "Channel Mirror uses ffmpeg (free) to read and write audio and video, and it isn't installed yet.\n\n"
+        "Mirradeck uses ffmpeg (free) to read and write audio and video, and it isn't installed yet.\n\n"
         "Install it now? About 105 MB is downloaded from gyan.dev's releases on GitHub (the Windows build linked "
         "from ffmpeg.org; the full one, so the Transcribe tab works too), checked, and saved to:\n"
         f"{FFMPEG_DIR}\n\nThis only happens once."))
@@ -247,7 +261,7 @@ def first_run_setup(root):
         except Exception as e:
             msg.config(text=f"Couldn't install ffmpeg:\n{e}\n\nCheck your internet connection and try again, or install it "
                             "yourself:  winget install Gyan.FFmpeg  (or put ffmpeg.exe and ffprobe.exe next to "
-                            "ChannelMirror.exe), then start Channel Mirror again.")
+                            "ChannelMirror.exe), then start Mirradeck again.")
             go.config(state="normal", text="Try again")
             stop.config(state="normal")
             root.protocol("WM_DELETE_WINDOW", quit_)

@@ -103,7 +103,7 @@ def ui_send_menu(tree, hub, pick):
 
 
 def ui_send_linked(parent, hub, files):
-    """Files from Explorer's Send to > Channel Mirror (linked computers): which linked computer, and which of its
+    """Files from Explorer's Send to > Mirradeck (linked computers): which linked computer, and which of its
     tabs they go to; Send sends them as a proposal (accepted there; more than 200 go in batches, each its own)."""
     import tkinter as tk
     from tkinter import ttk
@@ -245,7 +245,7 @@ def ui_proposal(parent, title, lines):
 
 
 def ui_linked_bar(page, hub, send=None, extra=(), add=None, exts=None):
-    """The strip at the foot of a tab: which computer the tab works on (This PC), "From Channel Mirror..." (files the
+    """The strip at the foot of a tab: which computer the tab works on (This PC), "From Mirradeck..." (files the
     app already knows, here or on a linked computer) when add(files) is given, a linked computer to send the tab's
     work to (send() -> (destination, files, proposal) or None; ValueError = can't send that), the tab's own
     linked-computer tools (extra: (text, f(peer))), and what's going back and forth with that computer."""
@@ -257,7 +257,7 @@ def ui_linked_bar(page, hub, send=None, extra=(), add=None, exts=None):
     bar.pack(side="top", fill="x", **({"after": head} if head else {"before": kids[0]} if kids else {}))
     ttk.Label(bar, text=" Working on: This PC ", style="Local.TLabel").pack(side="left")
     if add:
-        ttk.Button(bar, text="From Channel Mirror...", style="Tool.TButton",
+        ttk.Button(bar, text="From Mirradeck...", style="Tool.TButton",
                    command=lambda: add(ui_library(page, hub, exts) or [])).pack(side="left", padx=(8, 0))
     who = tk.StringVar()
     ttk.Label(bar, text="Linked computer").pack(side="left", padx=(12, 4))
@@ -308,8 +308,8 @@ def ui_linked_bar(page, hub, send=None, extra=(), add=None, exts=None):
     return {"bar": bar, "who": who, "note": note, "go": go}
 
 
-def ui_library(parent, hub, exts=None, title="Pick from Channel Mirror", source=None, query=""):
-    """Files Channel Mirror already knows - on this PC or a linked computer - grouped, searchable, several at once.
+def ui_library(parent, hub, exts=None, title="Pick from Mirradeck", source=None, query=""):
+    """Files Mirradeck already knows - on this PC or a linked computer - grouped, searchable, several at once.
     Only the types the tool takes (exts). A linked computer's picks are fetched, checked, and kept in Incoming.
     Returns the files (natural order) or []."""
     import time
@@ -493,7 +493,7 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
     remote = {p["profile"]: p for p in listing.get("deck") or []}
 
     def its():
-        """Its profiles on the Stream Deck picked above (all of them when that isn't known: an older Channel Mirror)."""
+        """Its profiles on the Stream Deck picked above (all of them when that isn't known: an older Mirradeck)."""
         if dev.get() not in devs or not any(p.get("device") for p in remote.values()):
             return list(remote)
         return [k for k, p in remote.items() if peer_name(p.get("device") or "", 200) == devs[dev.get()]]
@@ -891,7 +891,7 @@ def ui_remote_vts(parent, hub, peer, listing, model_=""):
     ttk.Button(bar, text="Add backgrounds...", style="Tool.TButton", command=lambda: add(
         filedialog.askopenfilenames(parent=win, title="Backgrounds", filetypes=[
             ("Backgrounds", " ".join(f"*{e}" for e in VTS_EXT))]))).pack(side="left")
-    ttk.Button(bar, text="From Channel Mirror...", style="Tool.TButton",
+    ttk.Button(bar, text="From Mirradeck...", style="Tool.TButton",
                command=lambda: add(ui_library(win, hub, VTS_EXT))).pack(side="left", padx=6)
     ttk.Button(bar, text="Send", style="Accent.TButton", command=send).pack(side="right")
     return {"win": win, "add": add, "send": send, "model": model, "apply": apply_v, "hotkeys": hot_v}

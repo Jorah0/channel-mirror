@@ -185,7 +185,7 @@ assert len(asked) == n and lk["status"]().startswith("Not a link"), lk["status"]
 check("bad link")
 print("links (file -> soundboard, download -> import, bad) ok")
 
-# a link handed over to the open app (as a second Channel Mirror does) lands in the Import tab once accepted
+# a link handed over to the open app (as a second Mirradeck does) lands in the Import tab once accepted
 app.tab("Setup")
 req = urllib.request.Request(f"http://127.0.0.1:{port}/link", data=cm.link_make("import", [snd]).encode(),
                              method="POST", headers={"X-Token": cm.link_token()})

@@ -66,11 +66,11 @@ def link_args(argv):
     return next((a for a in argv if str(a).lower().startswith(f"{LINK_SCHEME}:")), None)
 
 
-LINK_TO_PEER = "--to-linked"  # Explorer's Send to > Channel Mirror (linked computers): send them to a linked PC
+LINK_TO_PEER = "--to-linked"  # Explorer's Send to > Mirradeck (linked computers): send them to a linked PC
 
 
 def link_to_peer(argv):
-    """Started from Send to > Channel Mirror (linked computers): the text handed to the open app (the flag, then one
+    """Started from Send to > Mirradeck (linked computers): the text handed to the open app (the flag, then one
     file / folder per line), else None. Nothing is sent from it without picking the computer and pressing Send."""
     if LINK_TO_PEER not in argv:
         return None
@@ -81,7 +81,7 @@ def link_register(exe, key=LINK_KEY):
     """Make channelmirror:// links open this exe (per user, no admin)."""
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
-        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:Channel Mirror link")
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:Mirradeck link")
         winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key + r"\shell\open\command") as k:
         winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f'"{Path(exe)}" "%1"')
@@ -174,11 +174,11 @@ def link_lan_ip():
 
 
 LINK_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,
-initial-scale=1"><title>Send to Channel Mirror</title><style>body{font:16px Segoe UI,sans-serif;max-width:560px;
+initial-scale=1"><title>Send to Mirradeck</title><style>body{font:16px Segoe UI,sans-serif;max-width:560px;
 margin:24px auto;padding:0 16px;background:#f3f4f6;color:#1f2937}h1{font-size:22px}label{display:block;margin:14px 0
 4px;font-weight:600}select,input,button{font:inherit;width:100%;padding:8px;box-sizing:border-box}button{margin-top:18px;
 background:#2563eb;color:#fff;border:0;border-radius:6px;padding:12px}#log{margin-top:14px;white-space:pre-wrap}
-</style></head><body><h1>Send to Channel Mirror</h1><p>Files go to the PC running Channel Mirror; they're placed only
+</style></head><body><h1>Send to Mirradeck</h1><p>Files go to the PC running Mirradeck; they're placed only
 after it's accepted there.</p><label>Files (sounds, videos, pictures)</label><input id="f" type="file" multiple>
 <label>Where they go</label><select id="t">__TARGETS__</select><label>This device's name</label>
 <input id="n" value="My phone"><button id="go">Send</button><div id="log"></div><script>
@@ -197,7 +197,7 @@ def link_pair_url(ip, port, code):
 
 
 def link_send(pair, files, target, device):
-    """Send files to another Channel Mirror (its pairing link); returns how many were sent. Raises OSError /
+    """Send files to another Mirradeck (its pairing link); returns how many were sent. Raises OSError /
     ValueError with the reason (wrong code, not a home-network address, a file it won't take...)."""
     import time
     import urllib.request

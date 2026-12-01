@@ -1,4 +1,4 @@
-"""The Android app (CM Remote) as build-apk.ps1 makes it: dist/ChannelMirror-Remote.apk checked with the Android SDK's own
+"""The Android app (Mirradeck Remote) as build-apk.ps1 makes it: dist/ChannelMirror-Remote.apk checked with the Android SDK's own
 tools - apksigner verify (v2/v3 signed; by this PC's release key when that's here) and aapt2 dump badging (package,
 versionCode = its .json, min SDK 26, the target SDK, ONLY the INTERNET and REQUEST_INSTALL_PACKAGES permissions) - and
 its contents (the code, the icon, the web app's files under assets/web/ named by their hashes, nothing else).

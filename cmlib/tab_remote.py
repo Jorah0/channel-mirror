@@ -124,9 +124,9 @@ def remote_tab(page, cfg, parts):
              "the app below, or menu > Add to Home screen.")
     get_b = ttk.Button(pf, text="Get the Android app", style="Tool.TButton", command=lambda: get_app())
     get_b.pack(anchor="w", pady=(8, 0))
-    Tip(get_b, "A QR code for the phone's camera: it downloads the app (CM Remote) from this PC")
+    Tip(get_b, "A QR code for the phone's camera: it downloads the app (Mirradeck) from this PC")
     hint(pf, "Android: the phone's browser downloads it (best over the Tailscale address: encrypted); allow that "
-             "browser to install unknown apps when Android asks (once). Open CM Remote, check its signing key matches "
+             "browser to install unknown apps when Android asks (once). Open Mirradeck there, check its signing key matches "
              "the one said below, type the address above, then pair it with a code. It updates itself from this PC.")
 
     # the paired phones; Tailscale
@@ -151,9 +151,9 @@ def remote_tab(page, cfg, parts):
 
     def pc_name():
         try:
-            return peer_name(parts["name"](), 60) or "Channel Mirror"
+            return peer_name(parts["name"](), 60) or "Mirradeck"
         except Exception:
-            return "Channel Mirror"
+            return "Mirradeck"
 
     def ui(fn, secs=10):
         """fn() on this window's thread (from the server's), its answer; ValueError when the PC is too busy."""
@@ -244,7 +244,7 @@ def remote_tab(page, cfg, parts):
         rev = deck_list()[0]
         feed_off = not parts["obs"]["state"].get("srv")
         return {"pc": pc_name(), "deck_rev": rev, "deck_note": "The soundboard feed is off on the PC, so 'OBS feed' "
-                "isn't heard in OBS - start it on Channel Mirror's OBS page (Feeds)." if feed_off else "",
+                "isn't heard in OBS - start it on Mirradeck's OBS page (Feeds)." if feed_off else "",
                 "music": {"title": M["now"]["title"] if eng.song else "", "playlist": M["now"]["playlist"],
                           "paused": bool(eng.song and eng.paused), "pos": round(eng.position(), 1),
                           "len": round(float(ms["len"] or 0), 1), "volume": int(M["vars"]["vol"].get()),
@@ -358,7 +358,7 @@ def remote_tab(page, cfg, parts):
         if by_id(info["id"]):
             say(f"{info['name']} asked to pair with an id that's already paired - not allowed.")
             return None
-        if not messagebox.askyesno("Pair a phone", f"Allow '{info['name']}' ({info['ip']}) to control Channel Mirror "
+        if not messagebox.askyesno("Pair a phone", f"Allow '{info['name']}' ({info['ip']}) to control Mirradeck "
                                    "on this PC?\n\nIt can play sounds, switch OBS scenes and sources, start or stop "
                                    "streaming and recording, control the music, record the screen and switch VTube "
                                    "Studio backgrounds - until you remove it here.\n\nOnly allow a phone you just "
@@ -369,7 +369,7 @@ def remote_tab(page, cfg, parts):
                         "seen": time.time()})
         save()
         show_devices()
-        say(f"{info['name']} is paired - it can control Channel Mirror now.")
+        say(f"{info['name']} is paired - it can control Mirradeck now.")
         return {"ok": True}
 
     # --- this window ---
@@ -453,7 +453,7 @@ def remote_tab(page, cfg, parts):
         st["get"] = True
         show_qr()
         c = a["cert"]
-        say(f"Scan it with the Android phone's camera: it downloads CM Remote {a['name']} from this PC. Its first "
+        say(f"Scan it with the Android phone's camera: it downloads Mirradeck {a['name']} from this PC. Its first "
             "screen shows its signing key: it must read " + (" ".join(c[i:i + 4] for i in range(0, 16, 4)) if c else
                                                               "(unknown - rebuild it with build-apk.ps1)") + ".")
 
@@ -520,7 +520,7 @@ def remote_tab(page, cfg, parts):
             port = int(v["vts_port"].get())
         except ValueError:
             return say("VTube Studio's API port is a number (8001 unless changed in VTube Studio).")
-        v["vts"].set("Asking VTube Studio - click Allow there (up to a minute)...")
+        v["vts"].set("Asking VTube Studio - click Allow there (it says Channel Mirror; up to a minute)...")
         allow_b.state(["disabled"])
 
         def done(r):

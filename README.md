@@ -1,4 +1,4 @@
-# Channel Mirror
+# Mirradeck
 
 Small desktop tool that analyzes the channels of audio or video files and writes new files with a chosen
 source channel routed to Left, Right, or Both. Channels that aren't targets are fully silent.
@@ -26,12 +26,12 @@ ffmpeg that can't transcribe gets the same offer in the Transcribe tab. Or insta
 or put `ffmpeg.exe` + `ffprobe.exe` in the same folder as the exe. Prebuilt exe: see the repo's **Releases** page.
 
 **Drag and drop**: drop files or folders onto `ChannelMirror.exe` (or its shortcut) to open with them loaded.
-The installer adds right-click **Send to** for you: *Channel Mirror* (opens with them loaded) and *Channel Mirror (linked
+The installer adds right-click **Send to** for you: *Mirradeck* (opens with them loaded) and *Mirradeck (linked
 computers)*, which opens a small window - which linked computer and which of its tabs they go to - and sends them there
 on **Send** (handed to the app if it's already open; uninstalling removes both). To add it by hand for an uninstalled copy (run once, from this folder in PowerShell):
 
 ```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\SendTo\Channel Mirror.lnk")
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\SendTo\Mirradeck.lnk")
 $s.TargetPath = "$PWD\dist\ChannelMirror.exe"; $s.Save()
 ```
 
@@ -49,7 +49,7 @@ of each says what it holds; `tab_*.py` = one per tab, `app.py` = the main window
 Desktop shortcut (Windows, run once from this folder in PowerShell):
 
 ```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Channel Mirror.lnk")
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Mirradeck.lnk")
 $s.TargetPath = (Get-Command pythonw).Source; $s.Arguments = "`"$PWD\channel_mirror.py`""; $s.WorkingDirectory = "$PWD"; $s.Save()
 ```
 
@@ -105,7 +105,7 @@ the source is added: `song_fromR_left.mp3`. The source format and bitrate are ke
 Turns sounds (picked files, a folder, or what the Channel Mirror tab just wrote) into Stream Deck **Play Audio** keys.
 
 1. **Device**: decks come from your own Stream Deck profiles. They're listed as *This PC - Stream Deck XL 8x4...*; a deck that is plugged in right now comes first, as `[connected]`. Columns/Rows set the key grid. Below them are the **linked computers**: pick one and its own Stream Decks, profiles, pages and keys show, to put sounds from this PC on (see *Straight onto another PC's keys* below).
-2. **Put them on**: a profile that's in Stream Deck, and its **Page** (folders too) - the grid shows what's on its keys - or *A new profile*. Sounds only go on keys you put them on there, and what's on the page stays. *Refresh* looks again (it also looks by itself when you open the tab): new profiles and pages, keys you changed in Stream Deck, decks plugged in. What you change in Stream Deck meanwhile is kept (a key changed on both sides is as it is in Channel Mirror).
+2. **Put them on**: a profile that's in Stream Deck, and its **Page** (folders too) - the grid shows what's on its keys - or *A new profile*. Sounds only go on keys you put them on there, and what's on the page stays. *Refresh* looks again (it also looks by itself when you open the tab): new profiles and pages, keys you changed in Stream Deck, decks plugged in. What you change in Stream Deck meanwhile is kept (a key changed on both sides is as it is in Mirradeck).
 3. **Map keys**: pick sounds in the list, click a key and press *Picked sounds here* (or drag them onto it); *Add folder...* / *Add files...* put a folder's or some files' sounds on that key. Set the key's **Action** - Single sound / Multi Action = all play at once / Random Action = one random sound per press / Folder = a key each inside - and its **Key name**. On a key that's in use they're added to it (a folder, randomizer, Multi Action or sound key), as they're set in the list; a key that does something else is refused.
    **In sets of N**: the picked sounds (or all without a key), so many to each key, as the action you choose, on the free keys from the selected one on. What doesn't fit stays picked for another page.
    **Keys that are there**: *Change key* stores its sounds as another Action and renames it (its sounds, their settings and its look stay), *Edit key...* opens all of it, *Clear key* deletes it (it asks), dragging moves it, double-click opens a folder (or edits). Each is one Undo.
@@ -192,7 +192,7 @@ Records part of a monitor to a video file.
 2. **The area**: type X / Y (from the monitor's top-left), width and height, press *Whole monitor*, or *Drag the area on screen...* (a see-through layer appears on that monitor; drag the box, Esc cancels).
 3. **Outline**: a line around the area stays on screen so you can see exactly what's recorded (amber while waiting, red while recording). Clicks go straight through it, so everything underneath stays usable, and it never shows up in the video.
 4. **Floating Record / Stop button**: sits beside the area (drag it by its timer to move it), so you can start and stop without switching back to the app. It isn't recorded either.
-5. **How and where**: frames per second, show the mouse pointer or not, minimize Channel Mirror while recording, the folder to save in and the file name. Each recording is `<name> <date time>.mp4` (H.264).
+5. **How and where**: frames per second, show the mouse pointer or not, minimize Mirradeck while recording, the folder to save in and the file name. Each recording is `<name> <date time>.mp4` (H.264).
 6. **Record** / **Stop**. The recordings made this session are listed below; double-click one to play it. Closing the app while recording finishes the file first.
 7. **Recordings go to**: *Folder I pick* (the folder above), *VTube Studio backgrounds (this PC)* (straight into VTube Studio's Backgrounds folder - a new name every time, nothing is overwritten; if VTube Studio isn't found, pick it in the Setup tab), or *VTube Studio backgrounds on [linked computer]* (sent there when you stop; it lands in that PC's backgrounds once someone accepts it there). Tick *Also put it in the VTube Studio tab* to make a hotkey / Stream Deck key for it next. Your choice is remembered.
 
@@ -214,7 +214,7 @@ Puts backgrounds into VTube Studio, makes a hotkey for each, and puts a Stream D
 Music playlists, played here and in OBS - on this PC or any PC on your home network.
 
 1. **Playlists**: *New*, *Rename*, *Duplicate*, *Delete*. *Import .m3u...* turns playlists from other players (.m3u / .m3u8) into playlists here; *Export .m3u...* saves one as .m3u8 (songs inside its folder as relative paths). Only files on this PC's own drives are taken from a playlist file - web addresses and network shares are skipped.
-2. **Songs** (red = its file isn't there; looked at once, and again when you add or import songs or come back to the tab): *Add files...*, *Add folder...* (name order), *From Channel Mirror...* in the strip at the top (files the app knows, or **a linked computer's playlists and files** - fetched, checked and kept in Received), *Move up* / *Move down*, *Remove* (Del). Double-click a song to play it. *Send there* sends the open playlist to a linked computer, where it becomes a playlist once accepted. Files sent from another device or a link with *Music player* as the destination go into the open playlist.
+2. **Songs** (red = its file isn't there; looked at once, and again when you add or import songs or come back to the tab): *Add files...*, *Add folder...* (name order), *From Mirradeck...* in the strip at the top (files the app knows, or **a linked computer's playlists and files** - fetched, checked and kept in Received), *Move up* / *Move down*, *Remove* (Del). Double-click a song to play it. *Send there* sends the open playlist to a linked computer, where it becomes a playlist once accepted. Files sent from another device or a link with *Music player* as the destination go into the open playlist.
 3. **Player**: *Previous* / *Play* / *Pause* / *Stop* / *Next*, the position bar (drag to seek), volume, *Shuffle*, *Repeat off / one / all*. *Hear it here on* plays it on this PC too, on the output you pick.
 4. **Play it in OBS**: *Start sharing* shows two links (*Copy* beside each). In OBS on any PC on your home network:
    - **Media Source** -> untick *Local File* -> paste the **music stream** link. It's one endless stream: it doesn't stop between songs or while paused, so OBS never drops it.
@@ -225,22 +225,22 @@ Music playlists, played here and in OBS - on this PC or any PC on your home netw
 
 ## OBS tab
 
-Control OBS from Channel Mirror - on this PC, or on a linked computer's - and feed it what Channel Mirror plays.
+Control OBS from Mirradeck - on this PC, or on a linked computer's - and feed it what Mirradeck plays.
 
-1. **Connect**: in OBS, *Tools > WebSocket Server Settings*: tick *Enable WebSocket server*, then *Show Connect Info* for the port (4455) and password. Put them in the tab and press **Connect**. A wrong password is refused and said so; a dropped connection comes back by itself; it connects again on the next start if it was connected. (OBS 28 or later; the password is kept in your Channel Mirror settings file.)
+1. **Connect**: in OBS, *Tools > WebSocket Server Settings*: tick *Enable WebSocket server*, then *Show Connect Info* for the port (4455) and password. Put them in the tab and press **Connect**. A wrong password is refused and said so; a dropped connection comes back by itself; it connects again on the next start if it was connected. (OBS 28 or later; the password is kept in your Mirradeck settings file.)
 2. **Scenes**: one button per scene - click one to put it on air (the one on air is blue; a change made in OBS shows here by itself).
 3. **Sources in the scene**: *Show / hide* (or double-click) a source.
 4. **Audio mixer**: pick an audio source, *Mute / unmute*, drag the volume (set when you let go).
 5. **Media sources**: *Play*, *Pause*, *Restart*, *Stop*, with its state.
 6. **Live**: start / stop **streaming**, **recording** and the **virtual camera** - LIVE / REC / ON shows while they run.
-7. **Feeds for OBS** - only audio Channel Mirror plays itself:
+7. **Feeds for OBS** - only audio Mirradeck plays itself:
    - **Music**: the Music player's stream (*Start sharing* there first).
    - **Soundboard**: *Start soundboard feed* - one endless stream (like the music one: silence between sounds, so OBS never drops it). Pick a **Sound** (the Stream Deck soundboard tab's sounds) and *Play* - sounds mix, several at once; *Stop* ends them. *Play a file in the feed...* plays any sound file.
    - *Copy* beside each link; **Add to OBS: Music / Overlay / Soundboard** puts the music stream, the now-playing overlay (a Browser Source) or the soundboard feed straight into the **Scene** you pick - in this PC's OBS or the linked computer's.
 8. **Files to OBS**: *Send files to OBS...* puts a picture, sound or video **into** a source OBS has (an Image or Media source), or as **a new source** in the scene picked above.
 
 **OBS recordings to wav** - *Recordings...* beside *Start recording* lists what OBS recorded on this PC, newest first, in any format OBS writes (mkv, mp4, mov, flv, ...). It finds the folders by itself: the one OBS says (when connected) and the ones in its profiles' settings, which are only read; *Folder...* picks another. Select the recordings you want, the audio **track** (OBS can record several; or *All tracks mixed*), the **folder** the wav files go to, and what **then** happens:
-- *Nothing more*: they're in the folder (and offered in the soundboard and *From Channel Mirror...*).
+- *Nothing more*: they're in the folder (and offered in the soundboard and *From Mirradeck...*).
 - *Put them on a Stream Deck key...*: click the key, on this PC's Stream Decks or a linked computer's - a **folder** takes them inside, a **randomizer** or Multi Action gets them added, a **sound key** (a preset button) gets them added or plays the new one instead (its name, volume and settings stay), an **empty key** becomes a key each, a new folder or a new randomizer. They get the settings of the sounds they join, as after a Run. One undo in the Stream Deck editor; sent to Stream Deck (with any editor changes not sent yet).
 - *Send to [PC]*: sent to that linked computer's Import to folders, accepted there.
 
@@ -261,17 +261,17 @@ Turns what's said in videos and recordings (any file with sound - hours long is 
 
 Speed on an RTX 4090 (10 minutes of speech): *tiny.en* about 195 minutes of video per minute on the graphics card, 15 on the processor; *small* about 58 on the graphics card, 3.6 on the processor.
 
-Needs ffmpeg 8 or newer built with whisper (the gyan.dev "full" build, as on this PC); with an older ffmpeg, pressing Start offers to download one that can (~105 MB, once). Not done in the PDF: joining Arabic letters and shaping Indian scripts (the text is still all there, copyable and searchable). The *Working on* strip picks recordings from Channel Mirror (here or on a linked computer) to transcribe; sending the finished documents to a linked computer isn't possible yet (links carry media files only).
+Needs ffmpeg 8 or newer built with whisper (the gyan.dev "full" build, as on this PC); with an older ffmpeg, pressing Start offers to download one that can (~105 MB, once). Not done in the PDF: joining Arabic letters and shaping Indian scripts (the text is still all there, copyable and searchable). The *Working on* strip picks recordings from Mirradeck (here or on a linked computer) to transcribe; sending the finished documents to a linked computer isn't possible yet (links carry media files only).
 
 ## Link tab
 
-Send files into Channel Mirror from a link, or from another device on your home network. Whatever arrives is shown first, with where it would go; nothing is placed until you **Accept** (Decline deletes the received copies).
+Send files into Mirradeck from a link, or from another device on your home network. Whatever arrives is shown first, with where it would go; nothing is placed until you **Accept** (Decline deletes the received copies).
 
-- **Links on this PC** (`channelmirror://...`): installing Channel Mirror sets these up (or press *Set up links*). Clicking one - in a browser, Discord, a shortcut - opens Channel Mirror (or hands it to the one already open) with its files ready for a tab: Stream Deck keys (*Import to folders*), *VTube Studio backgrounds*, the *soundboard*, or *Channel Mirror* itself. *Make a link* builds one from files; links can also carry web addresses, which are downloaded. Format: `channelmirror://open?to=import|vts|soundboard|mirror&file=C:\path\sound.mp3&url=https://...`.
-- **Receive from other devices**: press *Start receiving* and open the pairing link it shows (`http://<this PC>:8765/?code=123456`) on the other device - a phone, laptop or another PC on the same network gets a page to pick files and where they go. Only devices on the home network with the code can send; only sound, video and picture files are taken. *New code* stops old links working; *Stop receiving* closes it. Windows may ask once whether Channel Mirror may use the network: allow **private** networks.
-- **Send to another device**: paste the other Channel Mirror's pairing link, pick files and where they go, *Send*.
+- **Links on this PC** (`channelmirror://...`): installing Mirradeck sets these up (or press *Set up links*). Clicking one - in a browser, Discord, a shortcut - opens Mirradeck (or hands it to the one already open) with its files ready for a tab: Stream Deck keys (*Import to folders*), *VTube Studio backgrounds*, the *soundboard*, or *Mirradeck* itself. *Make a link* builds one from files; links can also carry web addresses, which are downloaded. Format: `channelmirror://open?to=import|vts|soundboard|mirror&file=C:\path\sound.mp3&url=https://...`.
+- **Receive from other devices**: press *Start receiving* and open the pairing link it shows (`http://<this PC>:8765/?code=123456`) on the other device - a phone, laptop or another PC on the same network gets a page to pick files and where they go. Only devices on the home network with the code can send; only sound, video and picture files are taken. *New code* stops old links working; *Stop receiving* closes it. Windows may ask once whether Mirradeck may use the network: allow **private** networks.
+- **Send to another device**: paste the other Mirradeck's pairing link, pick files and where they go, *Send*.
 
-- **Linked computers tab**: everything for two PCs working together is there (below). *Send files...* sends files straight to a linked computer, to the tab that fits them there (pictures: VTube Studio backgrounds, sounds: Import to folders, recordings: kept as files, other videos: Channel Mirror). *Send again* sends the same files to the same place. *From Channel Mirror...* beside *Add files* picks from files the app already knows.
+- **Linked computers tab**: everything for two PCs working together is there (below). *Send files...* sends files straight to a linked computer, to the tab that fits them there (pictures: VTube Studio backgrounds, sounds: Import to folders, recordings: kept as files, other videos: Channel Mirror). *Send again* sends the same files to the same place. *From Mirradeck...* beside *Add files* picks from files the app already knows.
 
 ## Linked computers (two PCs working together)
 
@@ -289,13 +289,13 @@ The list shows each linked computer's name, address, **linked until** (and days 
 **What's on it** (Linked computers tab): pick a linked computer and everything it has is listed - its Stream Decks (which are plugged in) and the profiles on each, its VTube Studio models and backgrounds, its OBS scenes, audio and media sources (when it lets this PC control its OBS), and its files. Choose the kind (*Everything*, *Stream Decks*, *VTube Studio*, *OBS*, *Files*) or type in *Search* to narrow it down. Double-click one, or *Open*, and its tool opens pointed at it: a Stream Deck or profile opens that computer's Stream Deck window on it (a list at the top picks **which of its Stream Decks**; only that deck's profiles are offered), a model opens its VTube Studio with that model, OBS opens the OBS page controlling that computer's, a file opens its files to fetch. Files are asked for only when you pick *Files*. *Look again* asks once more.
 
 **In every tool** a strip at the top shows **Working on: This PC**, and lets you:
-- **From Channel Mirror...** - pick files the app already knows: Channel Mirror outputs, screen recordings, received files, VTube Studio backgrounds and the sounds already on your Stream Deck keys - on this PC or on a linked computer (its files are fetched and checked first). Search, and Ctrl / Shift + click for several.
+- **From Mirradeck...** - pick files the app already knows: Channel Mirror outputs, screen recordings, received files, VTube Studio backgrounds and the sounds already on your Stream Deck keys - on this PC or on a linked computer (its files are fetched and checked first). Search, and Ctrl / Shift + click for several.
 - **Send there** - send the tab's work to the linked computer you pick: Channel Mirror files with your settings, soundboard sounds with their keys and playback settings, Import to folders sounds, VTube Studio backgrounds with the model, or recordings. It lands in the same tab there, filled in.
   - Soundboard: tick **install it there** and, once accepted, it's also installed into that PC's Stream Deck as a new profile (its deck; Stream Deck closed and reopened, a backup first - like *Install directly* here).
   - VTube Studio: tick **set them up there (it asks there)** and, once accepted, they're copied into its Backgrounds and that PC asks **where to bind them** (your model already picked, if it has it): someone there clicks a Stream Deck key and presses *Bind* - nothing is made or closed before that (see *Backgrounds straight into VTube Studio* below). A PC with no Stream Deck has no key to ask about: there a Change Background hotkey each is made when it's accepted, and the prompt says so (VTube Studio is closed, its model file backed up, and reopened). The same option is in *Open its VTube Studio...*.
   - **Right-click > Send to [PC]** on a tab's file list (soundboard sounds, Import to folders, VTube Studio backgrounds, recordings, music playlist songs) sends just the selected files the same way.
   - More than 200 files go **in batches of 200**: each batch is its own proposal there (one Accept each).
-- **Which Stream Deck you're looking at** is said wherever one shows: whose it is and what type, e.g. *This PC - Stream Deck XL 8x4* or *Gaming PC (linked computer) - Stream Deck MK.2 5x3*. What you see of a linked computer's keeps up by itself: a key changed there (in Channel Mirror or in Stream Deck) shows here within seconds, while you're looking at it. Changes of yours that wait to be sent stay, and you're told when a key they're for changed there. Both PCs need this version; an older one's shows as it was when you opened it (*Refresh* looks again).
+- **Which Stream Deck you're looking at** is said wherever one shows: whose it is and what type, e.g. *This PC - Stream Deck XL 8x4* or *Gaming PC (linked computer) - Stream Deck MK.2 5x3*. What you see of a linked computer's keeps up by itself: a key changed there (in Mirradeck or in Stream Deck) shows here within seconds, while you're looking at it. Changes of yours that wait to be sent stay, and you're told when a key they're for changed there. Both PCs need this version; an older one's shows as it was when you opened it (*Refresh* looks again).
 - **Open its Stream Deck...** (every tab that shows a Stream Deck: soundboard, editor, Import to folders, Key mover, VTube Studio) - a window with a purple **Working on: [that PC]** banner shows its Stream Decks (plugged in or not) and profiles next to yours. Put sounds on its keys, rename or clear them, or copy keys between the two PCs (*Copy to [PC] &gt;* and *&lt; Copy here*, folders and icons included - the icons of keys inside folders too). *Move to [PC] &gt;* moves them: your keys are taken away here only after that PC accepted and applied the copy (one undo in the editor tab). Your changes wait in the window until **Send**; on the other PC they're shown in plain words and applied only when someone accepts - through its own editor (undo works there), then sent to its Stream Deck app (backup first, Stream Deck reopened).
 - **Open its VTube Studio...** - its models and backgrounds; send backgrounds there, put in its Backgrounds folder once accepted (at once when it's ticked there), then that PC asks where to bind them.
 - **Record there / Stop there** (Screen recorder) - starts or stops a recording on the other PC (it's asked there); the finished file is sent back to you.
@@ -309,7 +309,7 @@ The list shows each linked computer's name, address, **linked until** (and days 
 - a **randomizer** (Random Action): they're added to it, after what it already has;
 - an **empty key**: a new folder (more when one is too small) or a new randomizer, with the name you give it.
 
-**Bind** makes a Change Background hotkey for each (the model file is backed up first), puts the keys there as one change you can undo in the Stream Deck editor, and sends it to Stream Deck, along with any editor changes not sent yet. VTube Studio (if it's open and needs new hotkeys) and Stream Deck close and reopen for a moment; nothing closes before you press it, whatever the other PC asked for. A key that does something else, a folder without room, a randomizer laid out in a way Channel Mirror doesn't know or a key that changed since you clicked it is refused, and nothing is bound. A background that's bound there already isn't added twice. **Not now** leaves them in VTube Studio and in the VTube Studio tab's list. More that arrive join the same window. Without the tick, *Accept* comes first, then the same window. When more than 1000 files or 4 GB are waiting there to be bound (nobody's answering), *Accept* is asked for again; with less than 1 GB of disk to spare they're refused and not kept.
+**Bind** makes a Change Background hotkey for each (the model file is backed up first), puts the keys there as one change you can undo in the Stream Deck editor, and sends it to Stream Deck, along with any editor changes not sent yet. VTube Studio (if it's open and needs new hotkeys) and Stream Deck close and reopen for a moment; nothing closes before you press it, whatever the other PC asked for. A key that does something else, a folder without room, a randomizer laid out in a way Mirradeck doesn't know or a key that changed since you clicked it is refused, and nothing is bound. A background that's bound there already isn't added twice. **Not now** leaves them in VTube Studio and in the VTube Studio tab's list. More that arrive join the same window. Without the tick, *Accept* comes first, then the same window. When more than 1000 files or 4 GB are waiting there to be bound (nobody's answering), *Accept* is asked for again; with less than 1 GB of disk to spare they're refused and not kept.
 
 **What's allowed over the link** - only what these tools use:
 - files: sounds for the soundboard, Import and Stream Deck keys; sounds and videos for Channel Mirror; png / jpg / mp4 for VTube Studio; mp4 recordings; key icons only with their key. Each file's content is checked (a renamed program is refused), with size limits.
@@ -319,7 +319,7 @@ The list shows each linked computer's name, address, **linked until** (and days 
 
 ## Phone remote (Connect group)
 
-Your phone or tablet as a remote for this PC: a web app Channel Mirror serves (nothing to install from a store). Off until you turn it on. Four tabs on the phone:
+Your phone or tablet as a remote for this PC: a web app Mirradeck serves (nothing to install from a store). Off until you turn it on. Four tabs on the phone:
 - **Deck**: a grid of the Stream Deck soundboard tab's sounds, or of one Stream Deck page's sound keys (pick it under *The phone's Deck shows*). A tap plays into the soundboard feed (OBS page > Feeds, which must be started), on this PC, or both; *Stop all*.
 - **OBS**: going live / recording / virtual camera, scenes, sources show / hide, mute and volume, media sources. Needs OBS connected on the OBS page.
 - **Music**: the Music player - playlists, a song, play / pause / next / previous / stop, seek, volume.
@@ -333,7 +333,7 @@ Your phone or tablet as a remote for this PC: a web app Channel Mirror serves (n
 
 Paired phones are listed with when they were last seen and their app's version (*browser*, or the Android app's version and *update available*); *Remove* stops one at once.
 
-### Android app (CM Remote)
+### Android app (Mirradeck Remote)
 
 The same remote as an installable Android app (Android 8+), served by this PC - no store, no ads or trackers. It shows the web app, but keeps its files itself: they come from the app or from updates signed by the paired PC, never straight from the network, and it only ever talks to the one PC address you give it.
 
@@ -343,10 +343,10 @@ The same remote as an installable Android app (Android 8+), served by this PC - 
 
 **Install it the first time**
 1. Phone remote page > *Get the Android app*, scan the QR code with the phone's camera (best on the Tailscale address: encrypted). The browser downloads it; Android asks to *allow this browser to install unknown apps* - allow it once, then install.
-2. Open **CM Remote**. Its first screen shows its signing key: it must match the one the PC's status line says (otherwise don't use it - the download was changed on the way).
+2. Open **Mirradeck**. Its first screen shows its signing key: it must match the one the PC's status line says (otherwise don't use it - the download was changed on the way).
 3. Type the PC's address (*Open on the phone*, e.g. `192.168.1.23:8770` or the Tailscale one), *Connect*, then *Pair a phone* on the PC and type the 8 digits. (No QR scanning in the app: the camera would need a scanner app or extra code; the address and code are typed once.)
 
-**Updates** come from the paired PC only, over the link. The PC announces its versions in its signed answers; the app checks when it connects (and *Capture > This app > Check for updates*). New screens are downloaded, checked against the hashes the PC signed and applied silently (the app reloads). A newer APK is downloaded in signed parts, its hash and its signing key checked (it must be signed with the same key as the installed app - Android insists too), then installed: silently on Android 12+ once the app has installed itself once, otherwise after Android's one confirmation (and once: *allow CM Remote to install apps*). It closes and opens again when done (on Android 10+ Android may not let it reopen itself: tap its icon).
+**Updates** come from the paired PC only, over the link. The PC announces its versions in its signed answers; the app checks when it connects (and *Capture > This app > Check for updates*). New screens are downloaded, checked against the hashes the PC signed and applied silently (the app reloads). A newer APK is downloaded in signed parts, its hash and its signing key checked (it must be signed with the same key as the installed app - Android insists too), then installed: silently on Android 12+ once the app has installed itself once, otherwise after Android's one confirmation (and once: *allow Mirradeck Remote to install apps*). It closes and opens again when done (on Android 10+ Android may not let it reopen itself: tap its icon).
 
 **Backing up the key** - the release key is made once in `%LOCALAPPDATA%\ChannelMirror\android\` (never in the repo): `release.p12`, `release-password.txt` (sealed for this Windows user on this PC only) and `build-number.txt`. Back up `release.p12` and `build-number.txt`, and write down the password: `python -c "from cmlib.core import secret_read; print(secret_read(open(r'%LOCALAPPDATA%\ChannelMirror\android\release-password.txt').read()))"`. Restoring on another PC: put the files back, set `CM_RELEASE_PASSWORD` to the password for one `.\build-apk.ps1` run (it seals it again). **Losing the key means installed phones can't be updated** - they'd have to uninstall and install again.
 
@@ -355,7 +355,7 @@ The same remote as an installable Android app (Android 8+), served by this PC - 
 ## Setup tab
 
 Where everything is on this PC - found by itself:
-- the **Stream Deck** profiles folder and app, **VTube Studio**, **ffmpeg**, the Channel Mirror **output** folder, the **recordings** folder, **received files**, and where **Stream Deck** and **VTube Studio backups** go.
+- the **Stream Deck** profiles folder and app, **VTube Studio**, **ffmpeg**, the Mirradeck **output** folder, the **recordings** folder, **received files**, and where **Stream Deck** and **VTube Studio backups** go.
 - Each shows *Found*, *Ready* or *Not found*. Kept somewhere else? Press **Browse...** and pick it - every tool uses it from then on. **Auto** goes back to finding it by itself.
 - Changing the Stream Deck folder or app needs a restart: press **Restart now**.
 

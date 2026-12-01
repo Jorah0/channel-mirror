@@ -1,4 +1,4 @@
-"""Channel Mirror's one verify command:  python tests/run_all.py  [names...]   (needs ffmpeg/ffprobe on PATH)
+"""Mirradeck's one verify command:  python tests/run_all.py  [names...]   (needs ffmpeg/ffprobe on PATH)
 
 Runs the selftest, pyflakes (when installed), every UI drive (tests/drive_*.py: the real app, driven by script, on
 temp copies - your settings, Stream Deck and VTube Studio are never written, servers only on 127.0.0.1, no sound out

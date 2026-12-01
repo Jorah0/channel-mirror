@@ -51,7 +51,7 @@ def docx_write(path, title, lines):
         '</Relationships>',
         "docProps/core.xml": f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties '
         f'xmlns:cp="{pkg}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>'
-        f'{xml_text(title)}</dc:title><dc:creator>Channel Mirror</dc:creator></cp:coreProperties>',
+        f'{xml_text(title)}</dc:title><dc:creator>Mirradeck</dc:creator></cp:coreProperties>',
         "word/document.xml": doc}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for name, text in parts.items():
@@ -348,7 +348,7 @@ def pdf_write(path, title, lines, fonts=None, size=10.5):
                         f"/Contents {c} 0 R >>".encode()))
     objs[catalog - 1] = f"<< /Type /Catalog /Pages {pages_n} 0 R >>".encode()
     objs[pages_n - 1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>".encode()
-    info = add(f"<< /Title <FEFF{clean(title).encode('utf-16-be').hex().upper()}> /Producer (Channel Mirror) >>".encode())
+    info = add(f"<< /Title <FEFF{clean(title).encode('utf-16-be').hex().upper()}> /Producer (Mirradeck) >>".encode())
     out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     at = []
     for n, body in enumerate(objs, 1):

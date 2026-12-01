@@ -87,9 +87,9 @@ PAGES = (("Channel Mirror", "Route one audio channel to both sides, left or righ
          ("OBS", "Run OBS on this PC or a linked one: scenes, sources, audio, going live, and feeds."),
          ("Transcribe", "What's said in videos and audio files, as a document, subtitles or text. Nothing is uploaded."),
          ("Link", "channelmirror:// links, and files from other devices on your home network."),
-         ("Linked computers", "Two Channel Mirrors paired: work on each other's Stream Deck, OBS and files."),
+         ("Linked computers", "Two Mirradecks paired: work on each other's Stream Deck, OBS and files."),
          ("Phone remote", "Your phone or tablet as a remote: soundboard, OBS, music, recorder - at home or anywhere."),
-         ("Setup", "Appearance, and where Channel Mirror finds things on this PC."))
+         ("Setup", "Appearance, and where Mirradeck finds things on this PC."))
 
 
 # the sidebar: pages grouped, each with its icon; the group without a caption sits at the foot
@@ -128,7 +128,7 @@ def gui():
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")) and not first_run_setup(root):
         root.destroy()
         return
-    root.title(f"Channel Mirror {VERSION}")
+    root.title(f"Mirradeck {VERSION}")
     zoom = max(1.0, root.winfo_fpixels("1p") / (96 / 72))  # Windows display scaling (1.5 = 150%)
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
     root.geometry(cfg.get("geometry") or f"{min(sw - 80, max(1100, sw * 4 // 5))}x{min(sh - 100, max(720, sh * 6 // 7))}"
@@ -145,7 +145,7 @@ def gui():
     (page, sd_page, ed_page, imp_page, mv_page, rec_page, vts_page, mus_page, obs_page, tr_page, link_page, peers_page,
      phone_page, setup_page) = pages.values()
     statusbar, status_put = ui_statusbar(root, ("peers", "phone", "obs", "feeds", "rec", "deck"),
-                                         f"Channel Mirror {VERSION}")
+                                         f"Mirradeck {VERSION}")
     statusbar.pack(side="bottom", fill="x")
     ttk.Frame(root, style="Line.TFrame", height=1).pack(side="bottom", fill="x")  # hairlines, not etched
     side = ui_sidebar(root, nb, NAV, cfg)
@@ -406,7 +406,7 @@ def gui():
         return res
 
     def mine():
-        """What the "From Channel Mirror..." picker lists on this PC (Setup tab folders and this session)."""
+        """What the "From Mirradeck..." picker lists on this PC (Setup tab folders and this session)."""
         assets = vtube["vars"]["assets"].get()
         keys = []
         if editor and editor["current"]()[0]:
@@ -489,12 +489,12 @@ def gui():
     provide["obs"] = obs["remote"]  # a linked computer's OBS commands (only if it may)
     phones = remote_tab(phone_page, cfg, {"music": music, "obs": obs, "recorder": recorder, "sound": sd_save,
                                           "editor": editor, "name": lambda: linker["vars"]["device"].get()})
-    handed = queue.Queue()  # Send to > Channel Mirror (linked computers) while the app is open: its files
+    handed = queue.Queue()  # Send to > Mirradeck (linked computers) while the app is open: its files
     handover = link_handover_serve(  # links clicked while the app is open come here (both from this PC only)
         lambda text: handed.put(text) if text.startswith(LINK_TO_PEER + "\n") else linker["open_link"](text))
 
     def to_peer(text):
-        """Files / folders from Send to > Channel Mirror (linked computers): which linked computer, which tab."""
+        """Files / folders from Send to > Mirradeck (linked computers): which linked computer, which tab."""
         files = []
         for a in map(Path, filter(None, text.split("\n")[1:])):  # (a blank line is no folder)
             files += sorted(library_files(a, LINK_EXT), key=natural) if a.is_dir() else [a] if a.is_file() else []
@@ -853,7 +853,7 @@ def gui():
     setup_tab(setup_page, cfg, {"out_dir": out_var, "rec": recorder["vars"]["folder"],
                                 "vts": vtube["vars"]["assets"]}, restart)
 
-    # linked computers: a strip at the top of each tool - which computer it works on, files from Channel Mirror
+    # linked computers: a strip at the top of each tool - which computer it works on, files from Mirradeck
     # (here or there), sending the tool's work there, and opening that computer's Stream Deck / VTube Studio
     def need(x, what):
         if not x:
@@ -981,7 +981,7 @@ def gui():
         if cfg.get("close_to_taskbar", True) and not restarting and root.state() != "iconic":
             return root.iconify()
         if editor and editor["saving"]():  # a send is still running: close when it's done
-            root.title(f"Channel Mirror {VERSION} - finishing sending to Stream Deck...")
+            root.title(f"Mirradeck {VERSION} - finishing sending to Stream Deck...")
             return root.after(300, on_close)
         if editor and editor["pending"]():
             n = len(editor["pending"]())
@@ -1030,7 +1030,7 @@ def gui():
         root.after(600, linker["open_link"], clicked)
     # files / folders dropped on the exe; words that aren't a real path are skipped quietly (no error pop-up)
     dropped = [] if clicked else [a for a in sys.argv[1:] if not a.startswith("--") and Path(a).exists()]
-    if link_to_peer(sys.argv[1:]) and not clicked:  # Send to > Channel Mirror (linked computers): pick where
+    if link_to_peer(sys.argv[1:]) and not clicked:  # Send to > Mirradeck (linked computers): pick where
         root.after(1500, to_peer, link_to_peer(dropped + [LINK_TO_PEER]))
     elif dropped:
         root.after(100, load, media_files(dropped))
@@ -1044,7 +1044,7 @@ def uninstall_cli():
     import tkinter as tk
     from tkinter import messagebox
     tk.Tk().withdraw()
-    if messagebox.askyesno("Uninstall Channel Mirror", "Remove Channel Mirror from this computer?"):
+    if messagebox.askyesno("Uninstall Mirradeck", "Remove Mirradeck from this computer?"):
         uninstall(data=messagebox.askyesno(
-            "Uninstall Channel Mirror", f"Also delete your settings and the downloaded ffmpeg?\n{FFMPEG_DIR.parent}"))
-        messagebox.showinfo("Uninstall Channel Mirror", "Channel Mirror was removed.")
+            "Uninstall Mirradeck", f"Also delete your settings and the downloaded ffmpeg?\n{FFMPEG_DIR.parent}"))
+        messagebox.showinfo("Uninstall Mirradeck", "Mirradeck was removed.")

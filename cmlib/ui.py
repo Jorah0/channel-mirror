@@ -477,7 +477,7 @@ def ui_sidebar(root, nb, groups, cfg):
     toggle.pack(side="left")
     Tip(toggle, lambda: "Widen the window to show the page names" if narrow() else
         "Show page names" if st["compact"] else "Icons only")
-    brand = ttk.Label(top, text="Channel Mirror", style="Brand.TLabel")
+    brand = ttk.Label(top, text="Mirradeck", style="Brand.TLabel")
     foot = ttk.Frame(side, style="Side.TFrame", padding=(0, px(4), 0, px(8)))
     foot.pack(side="bottom", fill="x")
     body = ttk.Frame(side, style="Side.TFrame")

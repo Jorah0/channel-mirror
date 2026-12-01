@@ -6,8 +6,8 @@ from .ui import UI, ui_switch
 
 
 def setup_tab(page, cfg, live, restart):
-    """The Setup tab: Appearance (Light / Dark / Follow Windows, switched straight away) and every folder Channel
-    Mirror uses - found automatically, or picked here with Browse... and kept in the settings (cfg["paths"]), so
+    """The Setup tab: Appearance (Light / Dark / Follow Windows, switched straight away) and every folder
+    Mirradeck uses - found automatically, or picked here with Browse... and kept in the settings (cfg["paths"]), so
     every tool uses it; Auto goes back to finding it. live: {key: StringVar} for the folders a tab keeps itself
     (output folder, recordings, VTube Studio install); restart() closes the app and opens it again."""
     import tkinter as tk
@@ -42,7 +42,7 @@ def setup_tab(page, cfg, live, restart):
                     variable=to_bar, command=lambda: cfg.__setitem__("close_to_taskbar", to_bar.get())
                     ).pack(side="left", padx=(0, 18))
     boot = tk.BooleanVar(value=bool(install.startup_get()))
-    ttk.Checkbutton(wf, text="Start Channel Mirror when Windows starts (minimized)", variable=boot,
+    ttk.Checkbutton(wf, text="Start Mirradeck when Windows starts (minimized)", variable=boot,
                     command=lambda: install.startup_set(app_command() + ["--minimized"] if boot.get() else None)
                     ).pack(side="left")
 
@@ -88,7 +88,7 @@ def setup_tab(page, cfg, live, restart):
         else:
             keep(key, value)
         if key in SETUP_RESTART:
-            note.config(text="Restart Channel Mirror so every tab uses the folder you picked.", style="Bad.TLabel")
+            note.config(text="Restart Mirradeck so every tab uses the folder you picked.", style="Bad.TLabel")
         show(key)
 
     def browse(key, name):
@@ -125,6 +125,6 @@ def setup_tab(page, cfg, live, restart):
     bar.pack(side="bottom", fill="x", pady=(8, 0), before=body.pack_slaves()[0])  # on screen in a low window too
     ttk.Button(bar, text="Restart now", command=restart).pack(side="right")
     note = ttk.Label(bar, style="Hint.TLabel", wraplength=760, justify="left", text=(
-        "Folders you pick are used straight away; for the Stream Deck folder and app, restart Channel Mirror."))
+        "Folders you pick are used straight away; for the Stream Deck folder and app, restart Mirradeck."))
     note.pack(side="left", fill="x", expand=True)
     return {"theme": theme, "rows": rows, "show": show, "note": note}

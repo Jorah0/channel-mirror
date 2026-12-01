@@ -1,4 +1,4 @@
-"""The Android app (CM Remote) for real: dist/ChannelMirror-Remote.apk - the signed release build, unchanged - installed
+"""The Android app (Mirradeck Remote) for real: dist/ChannelMirror-Remote.apk - the signed release build, unchanged - installed
 on an Android emulator and driven like a person would: taps and typing through Android's own input, the screens read
 back through its accessibility tree (uiautomator; the web screens' HTML ids are their resource ids). The PC side is the
 whole app (harness.App) with the phone remote on 127.0.0.1, a FAKE OBS and stand-in sounds; the emulator reaches it at
@@ -250,11 +250,11 @@ try:
     shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; "
           "settings put global animator_duration_scale 0", check=False)
     shell(f"am start -W -n {PKG}/.MainActivity")
-    print(f"installed: CM Remote {want['name']} (code {want['code']}), the signed release build")
+    print(f"installed: Mirradeck Remote {want['name']} (code {want['code']}), the signed release build")
 
     # the first screen: an address outside the home network / Tailscale is refused, the pairing link accepted
     s = must(lambda s: find(s, cls="android.widget.EditText") and find(s, text="CONNECT"), 30, "the first screen")
-    assert find(s, text="Channel Mirror Remote") and find(s, has=want["cert"][:4])  # its signing key shown
+    assert find(s, text="Mirradeck Remote") and find(s, has=want["cert"][:4])  # its signing key shown
     shot("1 address")
     tap(find(s, cls="android.widget.EditText"))
     type_text("8.8.8.8:8770")

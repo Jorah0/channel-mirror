@@ -1,4 +1,4 @@
-"""Start the whole Channel Mirror app (the main window, every tab) for a test, on temp copies only.
+"""Start the whole Mirradeck app (the main window, every tab) for a test, on temp copies only.
 
     from harness import App
     app = App({"recorder": {...}})     # settings for this run (a temp file; yours are never read or written)

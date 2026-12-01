@@ -1,4 +1,4 @@
-"""Linked computers: two Channel Mirrors paired for PEER_DAYS days; signed requests, proposals."""
+"""Linked computers: two Mirradecks paired for PEER_DAYS days; signed requests, proposals."""
 import json
 import os
 import shutil
@@ -202,7 +202,7 @@ class LinkServer:
                 if not link_private(ip):
                     self.reply(403, "Only devices on this home network can send.")
                 elif locked:
-                    self.reply(429, "Too many wrong codes - wait a minute, then use the link Channel Mirror shows."
+                    self.reply(429, "Too many wrong codes - wait a minute, then use the link Mirradeck shows."
                                if kind == "code" else "Too many refused requests - wait a minute, then try again.")
                 elif kind == "sig":
                     why = self.verify(now)
@@ -214,7 +214,7 @@ class LinkServer:
                 elif u.path in ("/pair/start", "/pair/finish"):
                     return u.path, q  # the code is proved there, never sent
                 elif not hmac.compare_digest(q.get("code", "").encode("utf-8", "replace"), server.code.encode()):
-                    why = "Wrong pairing code - open the link Channel Mirror shows."
+                    why = "Wrong pairing code - open the link Mirradeck shows."
                 else:
                     server.exposed = server.code  # it crossed the network in plain text: no longer good to link
                     return u.path, q
@@ -231,7 +231,7 @@ class LinkServer:
                     self.reply(200, LINK_PAGE.replace("__TARGETS__", opts).replace("__CODE__", server.code),
                                "text/html; charset=utf-8")
                 elif path == "/peer/hello":
-                    self.json({"name": server.name or "Channel Mirror", "deck": server.stamp(self.auth[0])})
+                    self.json({"name": server.name or "Mirradeck", "deck": server.stamp(self.auth[0])})
                 elif path in ("/peer/browse", "/peer/fetch", "/peer/library"):
                     info = {"peer": self.auth[0]}
                     if path == "/peer/fetch":
@@ -286,8 +286,8 @@ class LinkServer:
                     return
                 peer = self.auth[0] if self.auth else None
                 try:
-                    if path == "/pair":  # an older Channel Mirror (it sent its secret over the network)
-                        raise ValueError("that computer's Channel Mirror is older - update it there to link")
+                    if path == "/pair":  # an older Mirradeck (it sent its secret over the network)
+                        raise ValueError("that computer's Mirradeck is older - update it there to link")
                     if path == "/pair/start":  # the other PC asks to link: SPAKE2 with the code, one guess per try
                         d, ip = self.body(4096), self.client_address[0]
                         if set(d) - {"id", "name", "port", "pub"}:
@@ -325,7 +325,7 @@ class LinkServer:
                                 failed("code", ip, time.time())
                                 s = None
                         if not s:
-                            return self.reply(403, "Wrong pairing code - open the link Channel Mirror shows.")
+                            return self.reply(403, "Wrong pairing code - open the link Mirradeck shows.")
                         got = server.ask("pair", s[3]) if server.ask else None
                         if got is None:
                             return self.reply(403, "Not accepted on that computer.")
@@ -342,8 +342,8 @@ class LinkServer:
                         return self.json(got)
                     if path in ("/peer/renew", "/peer/unlink", "/peer/result"):
                         d = self.body(4096)
-                        if path == "/peer/renew" and "secret" in d:  # an older Channel Mirror sends the secret itself
-                            raise ValueError("that computer's Channel Mirror is older - update it there to renew")
+                        if path == "/peer/renew" and "secret" in d:  # an older Mirradeck sends the secret itself
+                            raise ValueError("that computer's Mirradeck is older - update it there to renew")
                         if set(d) - {"/peer/renew": {"pub"}, "/peer/unlink": set(),
                                      "/peer/result": {"batch", "ok", "note"}}[path]:
                             raise ValueError("unknown field")
@@ -534,7 +534,7 @@ class LinkServer:
         shutil.rmtree(self.inbox, ignore_errors=True)
 
 
-# --- linked computers: two Channel Mirrors paired once (pairing code + accepted on both), for PEER_DAYS days.
+# --- linked computers: two Mirradecks paired once (pairing code + accepted on both), for PEER_DAYS days.
 # Every request between them is signed with the pair secret (HMAC-SHA256 over method, path, time, a one-time nonce
 # and the body's hash; replies are signed back), so the secret itself never crosses the network after pairing.
 # What one sends the other is a proposal: shown there, and applied only when someone accepts it there.
@@ -757,7 +757,7 @@ def peer_call(peer, me, method, path, body=b"", fh=None, size=None, body_hash=No
 
 
 def peer_pair(pair, me, name, port):
-    """Pair this PC (pair id me, called name, receiving on port) with the Channel Mirror whose pairing link this is.
+    """Pair this PC (pair id me, called name, receiving on port) with the Mirradeck whose pairing link this is.
     That PC asks its user first. Returns the linked computer {id, name, host, port, secret, since}.
     Neither the code nor the secret crosses the network: both PCs prove the code and agree on the secret (SPAKE2)."""
     import hashlib
@@ -785,7 +785,7 @@ def peer_pair(pair, me, name, port):
         except HTTPError as e:
             why = e.read(300).decode(errors="replace") or e.reason
             if path == "/pair/start" and "Wrong pairing code" in why:  # it still wants the code sent: older
-                why = "That PC's Channel Mirror is older - update it there, then link again."
+                why = "That PC's Mirradeck is older - update it there, then link again."
             raise OSError(why) from None
         try:
             d = json.loads(out)
@@ -878,7 +878,7 @@ def peer_renew(peer, me, port=None):
     try:
         new = pair_secret(peer["secret"], "A", x, pub_a, int(str(r.get("pub")), 16), me)[0]
     except (ValueError, AttributeError):
-        raise OSError("The other computer's answer isn't a renewal (is its Channel Mirror older?)") from None
+        raise OSError("The other computer's answer isn't a renewal (is its Mirradeck older?)") from None
     return dict(peer, secret=new, since=time.time())
 
 
@@ -980,7 +980,7 @@ def peer_put_ops(packed, places, page, page_name):
 
 
 def library_items(groups, exts=None, query=""):
-    """What the "From Channel Mirror..." picker lists: [(group, path, exists)] from {group: [paths]} - only the
+    """What the "From Mirradeck..." picker lists: [(group, path, exists)] from {group: [paths]} - only the
     types the tool takes, each file once per group, in natural order, the names matching the search."""
     q, out = str(query).strip().lower(), []
     for g, paths in groups.items():
@@ -1518,7 +1518,7 @@ def peer_deck(listing, name="Linked computer"):
         for pos, k in some(pages[at[0]][at[1]].get("keys"), dict).items():
             if re.fullmatch(r"(\d|1[0-5]),(\d|1[0-5])", pos) and isinstance(k, dict):
                 if "uuid" not in k:
-                    raise ValueError("Channel Mirror is older there - update it first")
+                    raise ValueError("Mirradeck is older there - update it first")
                 n = re.search(r" x(\d{1,3})$", str(k.get("kind", "")))
                 snd = [{"UUID": SD_PLAY, "Settings": {"path": x[:200]}} for x in some(k.get("sounds"), list)[
                     :max(0, min(999, 20000 - left[0]))] if isinstance(x, str)]
@@ -1563,7 +1563,7 @@ def link_token():
 
 
 def link_handover(link, port=LINK_HANDOVER):
-    """Give a clicked channelmirror:// link to the Channel Mirror that's already open; False if none is."""
+    """Give a clicked channelmirror:// link to the Mirradeck that's already open; False if none is."""
     import urllib.request
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{port}/link", data=str(link).encode(), method="POST",

@@ -7,16 +7,16 @@ REMOTE_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="CM Remote"><meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-title" content="Mirradeck"><meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png">
-<link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/app.css"><title>Channel Mirror Remote</title>
+<link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/app.css"><title>Mirradeck Remote</title>
 </head><body>
-<header class="top"><div class="brand"><span class="logo"></span><span id="pcname">Channel Mirror</span></div>
+<header class="top"><div class="brand"><span class="logo"></span><span id="pcname">Mirradeck</span></div>
 <button id="conn" class="pill" type="button"><i></i><span>Starting</span></button></header>
 <main>
 <section id="v-pair" class="view" hidden>
  <h1>Pair this phone</h1>
- <p class="muted">On the PC: Channel Mirror &rsaquo; <b>Phone remote</b> &rsaquo; <b>Pair a phone</b>. Scan the code it
+ <p class="muted">On the PC: Mirradeck &rsaquo; <b>Phone remote</b> &rsaquo; <b>Pair a phone</b>. Scan the code it
  shows with the camera, or type its 8 digits here.</p>
  <label class="field">Pairing code<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9"
   placeholder="1234 5678"></label>
@@ -172,7 +172,7 @@ font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
 REMOTE_JS = r""""use strict";
 (function () {
 const $ = id => document.getElementById(id);
-const shell = window.CMShell || null;  // set inside the Android app (CM Remote) only
+const shell = window.CMShell || null;  // set inside the Android app (Mirradeck Remote) only
 // ---- SHA-256 and HMAC in plain JavaScript (WebCrypto's crypto.subtle only exists on https pages) ----
 const KS = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
 0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,
@@ -221,7 +221,7 @@ function hmac(key, msg) {
 const rand = n => crypto.getRandomValues(new Uint8Array(n));  // (allowed on plain http pages too)
 const sign = (key, method, target, t, nonce, bh) =>
   hex(hmac(enc(key), enc(method + "\n" + target + "\n" + t + "\n" + nonce + "\n" + bh)));
-// ---- SPAKE2 pairing, the same as two Channel Mirrors linking (the code is proved, never sent) ----
+// ---- SPAKE2 pairing, the same as two Mirradecks linking (the code is proved, never sent) ----
 const P = BigInt("0x__P__"), Q = (P - 1n) / 2n;
 function modpow(b, e, m) { let r = 1n; b %= m; while (e > 0n) { if (e & 1n) r = r * b % m; e >>= 1n; b = b * b % m; } return r; }
 const big = b => BigInt("0x" + (hex(b) || "0"));
@@ -345,7 +345,7 @@ function renderDeck() {
     });
     g.appendChild(b);
   }
-  if (!deck.length) g.appendChild(el("p", "muted", "No sounds yet - add them in Channel Mirror's Stream Deck soundboard, or pick a Stream Deck page on the PC's Phone remote page."));
+  if (!deck.length) g.appendChild(el("p", "muted", "No sounds yet - add them in Mirradeck's Stream Deck soundboard, or pick a Stream Deck page on the PC's Phone remote page."));
 }
 function renderTo() { const to = store.pref("to") || "feed"; for (const b of $("to").children) b.setAttribute("aria-pressed", b.dataset.to === to); }
 async function loadDeck() {
@@ -459,7 +459,7 @@ function render(s) {
   if (s.deck_rev !== deckRev) loadDeck();
   if (shell && s.app) { const k = s.app.web + "/" + s.app.apk; if (k !== tried) { tried = k; update(true); } }
 }
-// ---- the Android app (CM Remote): its screens and the app itself, updated from the paired PC only ----
+// ---- the Android app (Mirradeck Remote): its screens and the app itself, updated from the paired PC only ----
 // Every answer here is signed by the PC (api() checks it); the files are checked against the hashes the PC listed, here
 // and again by the app, which also installs only an APK signed with its own key.
 let updating = false, tried = "";
@@ -534,7 +534,7 @@ function unpaired() {
   $("pairmsg").textContent = "This phone isn't paired with this PC any more (it was removed there, or paired again). Pair it again.";
 }
 function started() {
-  $("tabs").hidden = false; $("pcname").textContent = dev.pc || "Channel Mirror"; $("appbox").hidden = !shell;
+  $("tabs").hidden = false; $("pcname").textContent = dev.pc || "Mirradeck"; $("appbox").hidden = !shell;
   show(store.pref("view") || "deck"); renderTo(); poll();
 }
 async function pair() {
@@ -546,14 +546,14 @@ async function pair() {
   try {
     const id = hex(rand(16)), x = big(rand(256)) % (Q - 1n) + 1n, pubA = pairPub(code, "A", x);
     const r1 = JSON.parse(dec((await post("/pair/start", {id, name, pub: pubA.toString(16)})).data));
-    if (!/^[0-9a-f]{1,512}$/.test(r1.pub || "") || !/^[0-9a-f]{32}$/.test(r1.session || "")) throw new Error("That isn't Channel Mirror's answer");
+    if (!/^[0-9a-f]{1,512}$/.test(r1.pub || "") || !/^[0-9a-f]{32}$/.test(r1.session || "")) throw new Error("That isn't Mirradeck's answer");
     const [secret, proofA, proofB] = pairSecret(code, "A", x, pubA, BigInt("0x" + r1.pub), id);
     if (r1.proof !== proofB) throw new Error("Wrong code - check the 8 digits on the PC.");
-    msg("Now allow it on the PC: Channel Mirror asks there.");
+    msg("Now allow it on the PC: Mirradeck asks there.");
     const nonce = hex(rand(16)), r2 = await post("/pair/finish", {session: r1.session, proof: proofA}, nonce);
     if (r2.sig !== sign(secret, "REPLY", "/pair/finish", 0, nonce, hex(sha256(r2.data)))) throw new Error("The answer wasn't from your PC");
     const d = JSON.parse(dec(r2.data));
-    dev = {id, key: secret, name, pc: String(d.name || "Channel Mirror").slice(0, 60), offset: (d.now || now()) - now()};
+    dev = {id, key: secret, name, pc: String(d.name || "Mirradeck").slice(0, 60), offset: (d.now || now()) - now()};
     offset = dev.offset;
     if (!store.set(dev)) throw new Error("This browser won't keep the pairing (a private window?) - open it normally.");
     history.replaceState(null, "", "/");
@@ -618,7 +618,7 @@ def remote_files():
     if not _FILES:
         from .peers import PAIR_P
         from .remote import remote_icon
-        manifest = {"name": "Channel Mirror Remote", "short_name": "CM Remote", "start_url": "/", "scope": "/",
+        manifest = {"name": "Mirradeck Remote", "short_name": "Mirradeck", "start_url": "/", "scope": "/",
                     "display": "standalone", "background_color": "#111317", "theme_color": "#111317",
                     "description": "Soundboard, OBS, music, recorder and VTube Studio from your phone",
                     "icons": [{"src": f"/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any"}

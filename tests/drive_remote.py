@@ -334,7 +334,7 @@ try:
     must(lambda: fake_vts.triggered == [FakeVts.HOTKEYS[1]["hotkeyID"]], 10, "background switched")
     print("Capture: recording started / stopped from the phone; VTube Studio backgrounds listed and switched")
 
-    # the Android app (CM Remote): Edge stands in for its WebView, window.CMShell for the app's side (it records what
+    # the Android app (Mirradeck Remote): Edge stands in for its WebView, window.CMShell for the app's side (it records what
     # the app would be given: the Java side itself needs a phone). Its screens are older than the PC's: updated by
     # themselves, checked; a tampered file and an answer not signed by the PC refused; then a newer APK announced:
     # downloaded in signed parts, its hash checked, handed to the app to install

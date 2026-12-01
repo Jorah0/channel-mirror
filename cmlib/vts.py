@@ -64,7 +64,7 @@ VTS_BACKUPS = None  # where model files are backed up (None = beside the downloa
 
 
 def vts_backups():
-    """Folder for a copy of each model file before Channel Mirror adds hotkeys to it."""
+    """Folder for a copy of each model file before Mirradeck adds hotkeys to it."""
     return Path(VTS_BACKUPS) if VTS_BACKUPS else FFMPEG_DIR.parent / "VTube Studio backups"
 
 
@@ -205,7 +205,7 @@ def vts_running():
 
 
 # --- VTube Studio's own API (a websocket on this PC; in VTube Studio: Settings > Start API). Background hotkeys can't
-# be pressed from outside any other way: they have no keys of their own (Channel Mirror makes them for Stream Deck).
+# be pressed from outside any other way: they have no keys of their own (Mirradeck makes them for Stream Deck).
 VTS_API_PORT = 8001
 VTS_PLUGIN = {"pluginName": "Channel Mirror", "pluginDeveloper": "Channel Mirror"}
 
@@ -271,10 +271,10 @@ def vts_api(port, token, requests=(), timeout=5.0):
         if token is None:
             got = str(ask("AuthenticationTokenRequest", dict(VTS_PLUGIN)).get("authenticationToken") or "")
             if not got:
-                raise OSError("VTube Studio didn't allow Channel Mirror")
+                raise OSError("VTube Studio didn't allow Mirradeck")
             return [got]
         if not ask("AuthenticationRequest", dict(VTS_PLUGIN, authenticationToken=str(token))).get("authenticated"):
-            raise OSError("VTube Studio doesn't allow Channel Mirror any more - allow it again (Phone remote page)")
+            raise OSError("VTube Studio doesn't allow Mirradeck any more - allow it again (Phone remote page)")
         return [ask(t, d) for t, d in requests]
     except (socket.timeout, TimeoutError):
         raise OSError("VTube Studio didn't answer in time") from None

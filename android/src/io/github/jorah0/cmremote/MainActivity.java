@@ -59,7 +59,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** CM Remote: Channel Mirror's phone remote as an app. One WebView with the web app the PC serves - but its files come
+/** Mirradeck Remote: Mirradeck's phone remote as an app. One WebView with the web app the PC serves - but its files come
  * from this app (bundled in the APK, or an update from the paired PC checked against the hashes the PC signed), never
  * from the network: only the remote's requests (POST) go out, and only to the one PC address it was given. */
 public class MainActivity extends Activity {
@@ -162,8 +162,8 @@ public class MainActivity extends Activity {
             connect.run();
             return true;
         });
-        l.addView(text("Channel Mirror Remote", 24, FG));
-        l.addView(text("On the PC: Channel Mirror > Phone remote > Turn on. Type the address it shows under \"Open on "
+        l.addView(text("Mirradeck Remote", 24, FG));
+        l.addView(text("On the PC: Mirradeck > Phone remote > Turn on. Type the address it shows under \"Open on "
                 + "the phone\" (the Tailscale one works at home and away). Then pair with the code the PC shows.", 15,
                 MUTED));
         l.addView(addr);
@@ -399,7 +399,7 @@ public class MainActivity extends Activity {
             PackageInfo got = pm.getPackageArchiveInfo(f.getPath(), flags);
             PackageInfo me = pm.getPackageInfo(getPackageName(), flags);
             if (got == null || !getPackageName().equals(got.packageName)) {
-                throw new IOException("it isn't CM Remote");
+                throw new IOException("it isn't Mirradeck's app");
             }
             if (code(got) <= code(me)) {
                 throw new IOException("it isn't newer than this one");
@@ -409,7 +409,7 @@ public class MainActivity extends Activity {
                 throw new IOException("it isn't signed with this app's key");
             }
             if (!pm.canRequestPackageInstalls()) {  // once: Android's switch for this app
-                say("error", "Allow CM Remote to install updates (Android shows the switch now), then come back and "
+                say("error", "Allow Mirradeck to install updates (Android shows the switch now), then come back and "
                         + "press Check for updates.");
                 startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + getPackageName())));
