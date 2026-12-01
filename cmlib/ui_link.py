@@ -423,14 +423,17 @@ def ui_follow(hub, peer, stamp, ask):
     sight; an error: the view is gone), stamp() = of its keys as they were read, ask(done) reads them again, done() after it.
     Returns a look to take by hand (the view is shown again)."""
     import time
-    st = {"busy": False, "for": None, "at": 0.0}
+    st = {"busy": False, "for": None, "n": 0, "at": []}
 
     def look():
-        p = peer()
+        p, t = peer(), time.monotonic()
         now = hub.get("deck", {}).get(p["id"]) if p else None  # (an older one has no stamp: never asked by itself)
-        if not now or st["busy"] or now == stamp() or now == st["for"] and time.monotonic() - st["at"] < 10:
-            return  # (couldn't be read, or is another one by now: not again at once)
-        st.update({"busy": True, "for": now, "at": time.monotonic()})
+        if not now or st["busy"] or now == stamp():
+            return
+        st["at"] = [x for x in st["at"] if t - x < 60]
+        if len(st["at"]) >= 6 or now == st["for"] and any(t - x < (10 if st["n"] < 3 else 60) for x in st["at"]):
+            return  # (six times a minute at most; keys that can't be read, or never are the ones it says: once, after three tries)
+        st.update({"busy": True, "n": st["n"] + 1 if now == st["for"] else 1, "for": now, "at": [*st["at"], t]})
         ask(lambda: st.update(busy=False))
     hub.setdefault("watching", []).append(peer)
     hub["listeners"].append(look)
@@ -438,9 +441,15 @@ def ui_follow(hub, peer, stamp, ask):
 
 
 def deck_again(names, was):
-    """The Stream Deck that was picked, among the names now: plugged in or out there since, it's listed differently."""
+    """The Stream Deck that was picked, among the names now: plugged in or out there since, or with the profile it's told by
+    renamed, it's listed differently (None: gone, or it can't be told which one it is)."""
     bare = lambda x: x.replace("[connected] ", "")
-    return next((n for n in names if n == was), next((n for n in names if bare(n) == bare(was)), None))
+    for same in (lambda n: n == was, lambda n: bare(n) == bare(was),
+                 lambda n: " (e.g. " in was and bare(n).split(" (e.g. ")[0] == bare(was).split(" (e.g. ")[0]):
+        got = [n for n in names if same(n)]
+        if got:
+            return got[0] if len(got) == 1 else None
+    return None
 
 
 def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile=""):
@@ -457,7 +466,8 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
     win.configure(bg=UI["bg"])
     banner = ttk.Label(win, text=f" Working on: {hub['label'](peer)} ", style="Remote.TLabel", anchor="w")
     banner.pack(fill="x")
-    pc = f"{peer['name']} (linked computer)"  # always said (linked_names): it chose its name, "This PC" even
+    from .dialogs import linked_names
+    pc = next((t for t, p in linked_names(hub).items() if p["id"] == peer["id"]), f"{peer['name']} (linked computer)")
     every = f"All Stream Decks on {pc}"
     named = lambda d: f"{pc} - {d}"
     devs, seen = {}, {"stamp": peer_stamp(listing)}  # its Stream Decks: {as they're called here: as it lists them}
@@ -472,11 +482,12 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
 
     def list_devs(r):
         devs.clear()
-        devs.update({named(d["name"]): str(d["name"]) for d in r.get("devices") or [] if isinstance(d, dict) and d.get("name")})
+        names = [peer_name(d["name"], 200) for d in r.get("devices") or [] if isinstance(d, dict) and d.get("name")][:16]
+        devs.update({named(n): n for n in names})
         dev_cb.config(values=[every, *devs])
         has.config(text=f"Stream Decks on {peer['name']}: " + ("; ".join(devs.values()) or "none found"))
     list_devs(listing)
-    dev.set(named(device) if named(device) in devs else every)
+    dev.set(named(peer_name(device, 200)) if named(peer_name(device, 200)) in devs else every)
     body = ttk.Frame(win, padding=(12, 6))
     body.pack(fill="both", expand=True)
     remote = {p["profile"]: p for p in listing.get("deck") or []}
@@ -485,7 +496,7 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
         """Its profiles on the Stream Deck picked above (all of them when that isn't known: an older Channel Mirror)."""
         if dev.get() not in devs or not any(p.get("device") for p in remote.values()):
             return list(remote)
-        return [k for k, p in remote.items() if p.get("device") == devs[dev.get()]]
+        return [k for k, p in remote.items() if peer_name(p.get("device") or "", 200) == devs[dev.get()]]
 
     def title():
         win.title(deck_called(pc, devs[dev.get()]) if dev.get() in devs else every)
@@ -794,7 +805,8 @@ def ui_remote_deck(parent, hub, peer, listing, deck=None, device="", profile="")
 
     def shown():  # (an error once the window is gone: not followed any more)
         return peer if win.winfo_viewable() else None
-    ui_follow(hub, shown, lambda: seen["stamp"], lambda over: refresh(over, by_hand=False))
+    look = ui_follow(hub, shown, lambda: seen["stamp"], lambda over: refresh(over, by_hand=False))
+    win.bind("<Map>", lambda e: e.widget is win and win.after_idle(look), add="+")  # it was out of sight
     for text, fn in (("Sounds on key...", sounds_on), ("Rename key...", rename), ("Clear key(s)", clear),
                      ("Undo last", lambda: (ops and ops.pop(), draw()))):
         ttk.Button(tools, text=text, style="Tool.TButton", command=fn).pack(side="left", padx=(0, 6))

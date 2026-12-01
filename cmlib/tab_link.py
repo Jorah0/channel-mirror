@@ -187,7 +187,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     pb = ttk.Frame(kf)
     pb.pack(fill="x", pady=(4, 4))
     hub = {"peers": lambda: list(peers), "me": lambda: lc["me"], "activity": {}, "state": {}, "sent": {},
-           "listeners": [], "deck": {}, "watching": [], "stamp": "",  # their keys' stamps, who shows whose (ui_follow), this PC's
+           "listeners": [], "deck": {}, "watching": [], "stamp": {},  # their keys' stamps, who shows whose (ui_follow), this PC's
            "v": [0], "library": lambda: provide["mine"]() if "mine" in provide else {}, "log": []}
 
     def bump():
@@ -570,8 +570,9 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
             p = peer_by(ist["pid"])
             inf.config(text=f"What's on {p['name']} (linked computer)" if p else "What's on it")
 
-        def look(again=False):
-            """What the selected computer has, asked once (again: now). Its files only when that kind is picked."""
+        def look(again=False, over=lambda: None):
+            """What the selected computer has, asked once (again: now). Its files only when that kind is picked. over() = after
+            the answer."""
             p = peer_by((ptv.selection() or [""])[0]) or (peers[0] if len(peers) == 1 else None)
             if not p:
                 return
@@ -604,6 +605,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                 return got
 
             def done(r):
+                over()
                 ist["asking"] = False
                 if ist["pid"] != p["id"] or ist["again"]:  # another one was picked meanwhile
                     ist["again"] = False
@@ -627,8 +629,11 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         kind_v.trace_add("write", lambda *_: (show_info(), look()))
         q_v.trace_add("write", show_info)
         ptv.bind("<<TreeviewSelect>>", lambda e: look(), add="+")
-        look_ = ui_follow(hub, lambda: peer_by(ist["pid"]) if itv.winfo_viewable() and ist["listing"] else None,
-                          lambda: peer_stamp(ist["listing"]), lambda over: (look(True), over()))
+        def seen():  # whose is shown (while it's being asked anyway, and once its link expired: none)
+            p = peer_by(ist["pid"])
+            picked = (ptv.selection() or [ist["pid"]])[0] == ist["pid"]
+            return p if itv.winfo_viewable() and ist["listing"] and not ist["asking"] and picked and p and peer_days_left(p) else None
+        look_ = ui_follow(hub, seen, lambda: peer_stamp(ist["listing"]), lambda over: look(True, over))
         itv.bind("<Map>", lambda e: itv.after_idle(look_), add="+")
         hub["info"] = {"tree": itv, "kind": kind_v, "query": q_v, "note": inote, "state": ist, "look": look}
         lf_ = ttk.LabelFrame(hr, text="Going back and forth")
@@ -931,7 +936,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                                       lambda info: events.put(("batch", info)), name=peer_name(v["device"].get()),
                                       peers=lambda: {p["id"]: (p["secret"], p["since"]) for p in list(peers) if p["secret"]},
                                       ask=ask, nonces=LINK_INBOX.with_name(LINK_INBOX.name + ".nonces.json"))
-            st["server"].stamp = lambda: hub["stamp"]
+            st["server"].stamp = lambda pid: hub["stamp"].get(pid, "")
         except (ValueError, OSError) as e:
             return messagebox.showerror("Receive", f"Couldn't start on port {v['port'].get()}:\n{e}", parent=page)
         start_b.config(text="Stop receiving")

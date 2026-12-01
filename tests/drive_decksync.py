@@ -11,7 +11,7 @@ from tkinter import ttk
 from harness import App, walk
 
 ME, PEER, SECRET = "a" * 32, "b" * 32, "c" * 64
-XL, MINI = "[connected] Stream Deck XL 8x4 (e.g. profile 'Stream')", "Stream Deck Mini 3x2 (e.g. profile 'Games')"
+XL, MINI = "[connected] Stream Deck XL 8x4 (e.g. profile 'Stream')", "Stream Deck Mini 3x2 (e.g. profile 'Games for the weekend with everyone')"
 app = App()
 cm = app.cm
 cm.PEER_WATCH = 0.3
@@ -26,7 +26,7 @@ asked = []
 there = cm.LinkServer(0, "00000000", app.tmp / "there", lambda info: None, name="Gaming PC", peers=lambda: {
     ME: (SECRET, time.time())}, ask=lambda kind, info: asked.append(kind) or copy.deepcopy(answers.get(kind, {})))
 there.READ_CACHE, there.READS = 0, 1000
-there.stamp = lambda: answers["browse"].get("stamp", "")
+there.stamp = lambda pid: answers["browse"].get("stamp", "")
 prof = app.tmp / "StreamDeck" / "ProfilesV3" / "Mine.sdProfile"
 pg = prof / "Profiles" / "PAGE1" / "manifest.json"
 pg.parent.mkdir(parents=True)
@@ -111,6 +111,14 @@ change("Other", "s4", "2,0")  # its Stream Deck unplugged there: the same one is
 answers["browse"] = json.loads(json.dumps(answers["browse"]).replace("[connected] ", ""))
 assert app.wait(lambda: key("Other"), 15)
 assert app.wait(lambda: dev.get() == f"Gaming PC (linked computer) - {XL.replace('[connected] ', '')}", 5), dev.get()
+w.withdraw()  # out of sight: not asked; back: caught up
+app.pump(0.6)
+n = asked.count("browse")
+change("Behind", "s4b", "2,1")
+app.pump(1.5)
+assert asked.count("browse") == n and not key("Behind")
+w.deiconify()
+assert app.wait(lambda: key("Behind"), 15)
 w.destroy()
 pr = next(p for p in hub["peers"]() if p["id"] == PEER)  # one that calls itself "This PC": never taken for this one
 pr["name"] = "This PC"
@@ -123,7 +131,14 @@ says = [w.title(), *texts(w), *(x for c in walk(w) if isinstance(c, ttk.Combobox
 assert HERE in says and [x for x in says if x.startswith("This PC - ")] == [HERE], says
 assert any(x.startswith("This PC (linked computer) - Stream Deck XL") for x in says), says
 w.destroy()
-pr["name"] = "Gaming PC"
+pr["name"], real_peers = "Gaming PC", hub["peers"]  # two that are called the same: told apart, as in every other list
+hub["peers"] = lambda: [dict(pr, id="d" * 32), pr]
+app.api("link")["tree"].selection_set(PEER)
+app.button("Key mover with it", app.tab("Linked computers")).invoke()
+assert app.wait(lambda: win("All Stream Decks"), 15)
+assert "Gaming PC (linked computer) #2" in win("All Stream Decks").title(), win("All Stream Decks").title()
+win("All Stream Decks").destroy()
+hub["peers"] = real_peers
 hub["act"](pr, "named again")
 app.pump(0.5)
 ok("window")
@@ -135,6 +150,9 @@ V["device"].set("Gaming PC (linked computer)")
 assert app.wait(lambda: V["onto"].get() == "Stream", 15), V["device"].get()
 assert f"Gaming PC (linked computer) - {MINI}" in V["devices"](), V["devices"]()
 assert any("Gaming PC (linked computer) - Stream Deck XL 8x4" in t for t in texts(page)), texts(page)
+V["device"].set(f"Gaming PC (linked computer) - {MINI}")  # (a long name)
+app.pump(0.2)
+assert V["profiles"]() == ["Games"], V["profiles"]()
 one = next(d for d in V["devices"]() if "XL" in d)
 V["device"].set(one)
 app.pump(0.2)
@@ -177,20 +195,37 @@ ok("older, gone")
 print("an older one and one that went away ok")
 
 # 6. the other way: this PC's stamp, for who looks at it. Changed here, undone, and changed by Stream Deck itself
-assert app.wait(lambda: hub["stamp"], 15)
-a = hub["stamp"]
+stamp, O = lambda: hub["stamp"].get(PEER, ""), app.api("obs")
+assert app.wait(stamp, 15)
+a = stamp()
 deck["change"](lambda edit: cm.sd_label(cm.sd_keypad(edit(pg))["0,0"], prefix="New "), "renamed")
-assert app.wait(lambda: hub["stamp"] != a, 15)
-b = hub["stamp"]
+assert app.wait(lambda: stamp() != a, 15)
+b = stamp()
 app.pump(1)
-assert hub["stamp"] == b
+assert stamp() == b
 deck["undo"]()
-assert app.wait(lambda: hub["stamp"] == a, 15)  # the same keys: the same stamp
+assert app.wait(lambda: stamp() == a, 15)  # the same keys: the same stamp
+real = O["private"], O["may_see"]  # a key that plays what it may not see: what's changed about it isn't told by the stamp
+O.update(private=lambda p, *x: True, may_see=lambda pid: False)
+deck["change"](lambda edit: cm.sd_label(cm.sd_keypad(edit(pg))["0,0"], prefix="Hid "), "renamed, hidden")
+assert app.wait(lambda: stamp() not in (a, b), 15)
+hid = stamp()
+deck["change"](lambda edit: cm.sd_label(cm.sd_keypad(edit(pg))["0,0"], prefix="Den "), "again, hidden")
+app.pump(1.5)
+assert stamp() == hid, "it can tell that a hidden key changed"
+O.update(private=real[0], may_see=real[1])
+deck["undo"](), deck["undo"]()
+assert app.wait(lambda: stamp() == a, 15)
 d = json.loads(pg.read_text())
 d["Controllers"][0]["Actions"]["1,0"] = cm.sd_play(snd, "By Stream Deck")
 pg.write_text(json.dumps(d))
 os.utime(pg, (time.time() + 5, time.time() + 5))
-assert app.wait(lambda: hub["stamp"] not in (a, b) and deck["keys"](pg).get("1,0"), 20), hub["stamp"]
+saving = deck["saving"]  # changed by Stream Deck while something is being sent to it: read once that's over
+deck["saving"] = lambda: True
+app.pump(1.5)
+assert not deck["keys"](pg).get("1,0")
+deck["saving"] = saving
+assert app.wait(lambda: stamp() not in (a, b) and deck["keys"](pg).get("1,0"), 20), hub["stamp"]
 assert not deck["pending"]() and len(a) == 16 and "Mine" not in a
 ok("this PC's stamp")
 print("this PC's stamp: another for other keys, the same for the same ones, also when Stream Deck itself changed them")

@@ -665,14 +665,14 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
         """The linked computer's keys changed there: as they are now. The picked key stays picked if it's as it was."""
         _, peer = opts[on.get()]
         at, v, s = on.get(), keys["vars"], keys["state"]
-        base = next(t for t in asks if at.startswith(f"{t} - "))
+        base = next(t for t, (_, p) in asks.items() if p["id"] == peer["id"])
 
         def done(r):
             over()
             if not win.winfo_exists() or on.get() != at or s["busy"] or isinstance(r, Exception):
                 return
             prof, page, key, was = v["prof"].get(), v["page"].get(), s["key"], s["was"]
-            for t in [t for t in opts if t.startswith(f"{base} - ")]:
+            for t in [t for t, (_, p) in opts.items() if p and p["id"] == peer["id"]]:
                 del opts[t]
             offer(base, r, peer, {x: x for x in r["devices"]})
             set_on(deck_again(opts, at) or f"{base} - all its Stream Decks")
@@ -757,7 +757,8 @@ def ui_put_sounds(parent, deck, wavs, say, hub=None, mem=None):
         d, peer = opts.get(on.get(), (None, None))
         return peer if win.winfo_viewable() and d and not keys["state"]["busy"] else None
     if hub:
-        ui_follow(hub, shown, lambda: opts[on.get()][0]["stamp"], again)
+        look = ui_follow(hub, shown, lambda: opts[on.get()][0]["stamp"], again)
+        win.bind("<Map>", lambda e: e.widget is win and win.after_idle(look), add="+")  # it was out of sight
     on.trace_add("write", pick)
     last = next((t for t in asks if str(st["want"]).startswith(f"{t} - ")), None)
     set_on(st["want"] if st["want"] in opts else last or next(iter(opts), ""))

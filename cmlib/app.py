@@ -303,8 +303,9 @@ def gui():
 
     def shown_to(pid):
         """Keys as that linked computer sees them: f(key)."""
-        see = obs["may_see"](pid)
+        return shown_as(obs["may_see"](pid))
 
+    def shown_as(see):
         def key(a):  # one that plays an OBS recording (or a wav made from one) is there, without its name
             plays = [p for s in sd_sounds(a) if (p := (s.get("Settings") or {}).get("path"))]
             return {**peer_key(a), **({} if see or not any(obs["private"](p, False) for p in plays) else
@@ -315,14 +316,17 @@ def gui():
     wrote = {"at": None, "soon": False}
 
     def restamp():
-        """hub["stamp"]: the same text for the same keys, as linked computers see them; another one otherwise."""
+        """hub["stamp"]: for each linked computer, the same text for the same keys as it sees them; another one otherwise."""
         wrote["soon"] = False
-        h = hashlib.blake2b(key=salt, digest_size=8)
-        for lb in editor["profiles"]():
-            h.update(json.dumps([lb, editor["device"](lb), [[n, sorted((k, peer_key(a)) for k, a in editor["keys"](pf).items() if a)]
-                                                            for n, pf in editor["pages"](lb)]]).encode())
-        hub["stamp"] = h.hexdigest()
-        return hub["stamp"]
+        sees = {p["id"]: bool(obs["may_see"](p["id"])) for p in hub["peers"]()}
+        made = {see: hashlib.blake2b(key=salt, digest_size=8) for see in set(sees.values())}
+        for lb in editor["profiles"]() if made else ():
+            pages = [(n, [(k, a) for k, a in editor["keys"](pf).items() if a]) for n, pf in editor["pages"](lb)]
+            for see, h in made.items():
+                key = shown_as(see)
+                h.update(json.dumps([lb, editor["device"](lb), [[n, sorted((k, key(a)) for k, a in kp)] for n, kp in pages]],
+                                    sort_keys=True).encode())
+        hub["stamp"] = {pid: made[see].hexdigest() for pid, see in sees.items()}
 
     def keys_changed():
         if hub["peers"]() and not wrote["soon"]:  # (many changes at once: one look)
@@ -333,9 +337,11 @@ def gui():
         """What Stream Deck itself changed, while linked computers may look at it: read here (what's not sent yet stays)."""
         def done(now):
             if not isinstance(now, Exception):
-                if wrote["at"] not in (None, now) and not editor["saving"]():
+                if wrote["at"] is None:
+                    wrote["at"] = now
+                elif wrote["at"] != now and not editor["saving"]():  # (while something's being sent: after that)
                     editor["reload"]()
-                wrote["at"] = now
+                    wrote["at"] = now
             root.after(int(PEER_WATCH * 1000), watch_deck)
         ui_background(root, sd_written, done) if hub["peers"]() else root.after(int(PEER_WATCH * 1000), watch_deck)
 
@@ -345,7 +351,8 @@ def gui():
         key = shown_to(info["peer"])
         if editor:
             has = sd_devices()
-            out["stamp"] = restamp()
+            restamp()
+            out["stamp"] = hub["stamp"].get(info["peer"], "")
             out["devices"] = [{"name": k, "model": m, "cols": c, "rows": r, "connected": k.startswith("[connected]")}
                               for k, (m, _, c, r) in has.items()]
             out["deck"] = [{"profile": lb, "grid": list(editor["grid"](lb)), "pages": [

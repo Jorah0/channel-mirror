@@ -202,7 +202,7 @@ from .music import (
     music_title,
 )
 from .ui import UI_DARK, UI_LIGHT
-from .ui_link import peer_batches
+from .ui_link import deck_again, peer_batches, ui_follow
 from .obs import (
     obs_record_dirs,
     obs_recordings,
@@ -1718,7 +1718,9 @@ def selftest():
                   "since": pb["since"]}
             assert peer_hello(pb, a_id) == "PC-B" and peer_hello(pa, b_id) == "PC-A"
             assert peer_ping(pb, a_id) == {"name": "PC-B", "deck": ""}  # "deck": another text whenever its keys changed
-            srv_b.stamp = lambda: "k1\n" + "x" * 99  # (said by another computer: kept short, one line)
+            srv_b.stamp = lambda pid: {a_id: "for a"}.get(pid, "")  # each linked computer's own: of what it may see
+            assert peer_ping(pb, a_id)["deck"] == "for a"
+            srv_b.stamp = lambda pid: "k1\n" + "x" * 99  # (said by another computer: kept short, one line)
             assert peer_ping(pb, a_id)["deck"] == "k1" + "x" * 38 and peer_hello(pb, a_id) == "PC-B"
             for bad in (dict(pb, secret="00" * 32), dict(pb, id="c" * 32)):  # wrong secret / a PC it never paired
                 try:
@@ -1820,7 +1822,7 @@ def selftest():
             # minute per linked computer at most
             n_ = sum(k == "browse" for k, _ in asked)
             assert peer_browse(pb, a_id) == listing and sum(k == "browse" for k, _ in asked) == n_
-            srv_b.stamp = lambda: "k2"  # its Stream Deck keys changed: what was read before isn't answered from memory
+            srv_b.stamp = lambda pid: "k2"  # its Stream Deck keys changed: what was read before isn't answered from memory
             assert peer_browse(pb, a_id) == listing and sum(k == "browse" for k, _ in asked) == n_ + 1
             srv_b.READ_CACHE, srv_b.READS = 0, 3
             try:
@@ -2066,6 +2068,29 @@ def selftest():
             parts = peer_batches("edit", big, [Path(f"{i}.wav") for i in range(450)])  # (more than 200: whole keys, in batches)
             assert [len(f) for f, _ in parts] == [180, 180, 90] and all(peer_proposal("edit", s, len(f))["folder"] == "My clips" for f, s in parts)
             assert peer_deck({"deck": [], "sets": True})["sets"] is True and not peer_deck({"deck": []})["sets"]
+            # a Stream Deck with a long name is still the one its profiles are on
+            long_ = "[connected] Stream Deck MK.2 Scissor Keys 5x3 (e.g. profile 'Everything I use while streaming')"
+            dk = peer_deck({"devices": [{"name": long_}], "deck": [{"profile": "Main", "device": long_, "pages": []}]}, "PC-B")
+            assert dk["devices"] == [dk["device"]("Main")] and dk["called"]("Main") == "PC-B - Stream Deck MK.2 Scissor Keys 5x3"
+            for odd in ([], "x", 5, None):  # a wrong answer to hello is that computer's problem only (OSError / ValueError)
+                was_call, peer_ping.__globals__["peer_call"] = peer_call, lambda *a, odd=odd, **k: json.dumps(odd).encode()
+                try:
+                    peer_ping(pb, a_id)
+                    raise AssertionError(f"took {odd!r} for an answer")
+                except ValueError:
+                    pass
+                finally:
+                    peer_ping.__globals__["peer_call"] = was_call
+            # following: an answer that's never the one said (or another one each time) isn't asked for over and over
+            for say in (lambda i: f"s{i}", lambda i: "same"):
+                hub_, asked_ = {"deck": {}, "listeners": []}, []
+                look_ = ui_follow(hub_, lambda: {"id": "p"}, lambda: "never", lambda over: (asked_.append(1), over()))
+                for i in range(50):
+                    hub_["deck"]["p"] = say(i)
+                    look_()
+                assert 1 <= len(asked_) <= 6, len(asked_)
+            assert deck_again(["XL 8x4 (e.g. profile 'New')", "Mini"], "[connected] XL 8x4 (e.g. profile 'Old')").startswith("XL 8x4")
+            assert deck_again(["XL (e.g. profile 'A')", "XL (e.g. profile 'B')"], "XL (e.g. profile 'C')") is None  # which one?
             # its Stream Deck, as the key window here reads one; whatever it answers
             rnd = peer_key(sd_wrap("Random Action", "Hype", [sd_play("C:/secret/a.wav", "A"), sd_play("C:/secret/b.wav", "B")]))
             dk = peer_deck({"devices": [{"name": "XL"}], "deck": [{"profile": "Main", "device": "XL", "grid": [8, 4], "pages": [
@@ -2092,7 +2117,7 @@ def selftest():
             dk = peer_deck({"deck": [{"profile": "P", "pages": [{"name": "Q", "keys": {"0,0": dict(bare, sounds=["a"] * 10 ** 6, title="t" * 10 ** 6,
                 kind="k" * 10 ** 6 + " x999")}}]}], "devices": [{"name": "d" * 10 ** 6 + chr(10) + "x"}]})
             a = dk["keys"](("P", 0))["0,0"]
-            assert len(sd_sounds(a)) <= 999 and len(sd_title(a)) <= 200 and len(a["Name"]) <= 200 and len(dk["devices"][0]) <= 60, len(a["Name"])
+            assert len(sd_sounds(a)) <= 999 and len(sd_title(a)) <= 200 and len(a["Name"]) <= 200 and len(dk["devices"][0]) <= 200, len(a["Name"])
             assert dk["keys"](("P", 0)) is dk["keys"](("P", 0)) and dk["devices"][0].isprintable() and time.time() - t0 < 2
             many = peer_deck({"deck": [{"profile": "P", "pages": [{"name": "Q", "keys": {f"{c},0": dict(bare, kind="Random x5", sounds=["a"] * 10 ** 5)
                 for c in range(16)}}, {"name": "R", "keys": {f"{c},0": dict(bare, kind="Random x5", sounds=["a"] * 10 ** 5) for c in range(16)}}]}]})

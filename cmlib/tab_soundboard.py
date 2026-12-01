@@ -26,6 +26,7 @@ from .deck import (
     sd_level_rows,
     sd_listen,
     sd_missing,
+    sd_typed,
     sd_move,
     sd_name,
     sd_new_key,
@@ -90,7 +91,8 @@ def streamdeck_tab(page, cfg, made, deck=None):
     ours = lambda found: {f"This PC - {n}": d for n, d in (found or {"Stream Deck 5x3": ("20GBA9901", "", 5, 3)}).items()}
     devices = ours(sd_devices())
     by_id = lambda i: next((x for x, d in devices.items() if i and d[1] == i), None)  # (its label changes when it's unplugged)
-    was_dev = by_id(sc.get("device_id")) or (sc.get("device") if sc.get("device") in devices else None)
+    kept = str(sc.get("device") or "")  # (without whose and by Elgato's code, kept from before they were named by type)
+    was_dev = by_id(sc.get("device_id")) or next((x for x in (kept, f"This PC - {sd_typed(kept)}") if x in devices), None)
     k = {"profile": tk.StringVar(value=sc.get("profile", "Soundboard")),
          "device": tk.StringVar(value=was_dev or next(iter(devices))),
          "cols": tk.IntVar(value=sc.get("cols", 5)), "rows": tk.IntVar(value=sc.get("rows", 3))}

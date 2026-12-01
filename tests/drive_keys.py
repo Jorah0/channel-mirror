@@ -409,7 +409,7 @@ cm.peer_browse = real_browse
 ok("closed while asking")
 # its keys change there while the window is open: shown by itself. The picked key stays picked as long as it's as it was
 browse.update(stamp="k1")
-there.stamp, was_watch, cm.PEER_WATCH = (lambda: browse.get("stamp", "")), cm.PEER_WATCH, 0.3
+there.stamp, was_watch, cm.PEER_WATCH = (lambda pid: browse.get("stamp", "")), cm.PEER_WATCH, 0.3
 run(voice)
 held[-1]["on"].set(next(t for t in held[-1]["opts"] if t.startswith(LINKED)))
 on(THERE)
@@ -428,7 +428,7 @@ assert held[-1]["state"]["key"] is None and app.button("Put them there", win()).
 cancel()
 browse.clear()
 browse.update(copy.deepcopy(LIST))
-there.stamp, cm.PEER_WATCH = (lambda: ""), was_watch
+there.stamp, cm.PEER_WATCH = (lambda pid: ""), was_watch
 app.pump(1)
 ok("followed")
 # one that calls itself "This PC": its entries can't be taken for this PC's own

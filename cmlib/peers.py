@@ -77,7 +77,8 @@ class LinkServer:
         self.lock, self.fails, self.started, self.sizes = threading.Lock(), {}, {}, {}
         self.peers, self.ask, self.name, self.clock = peers or (lambda: {}), ask, name, time.time
         self.nonces, self.offers, self.pairing, self.reads, self.hits = {}, {}, {}, {}, {}
-        self.stamp = lambda: ""  # another text whenever this PC's Stream Deck keys changed (called on the server's threads)
+        # another text whenever this PC's Stream Deck keys, as that linked computer sees them, changed (on the server's threads)
+        self.stamp = lambda pid: ""
         self.nonce_file, self.not_before, self.exposed = Path(nonces) if nonces else None, 0, None
         try:  # requests taken before a restart stay taken
             for p, n, t in json.loads(self.nonce_file.read_text()) if self.nonce_file else []:
@@ -230,7 +231,7 @@ class LinkServer:
                     self.reply(200, LINK_PAGE.replace("__TARGETS__", opts).replace("__CODE__", server.code),
                                "text/html; charset=utf-8")
                 elif path == "/peer/hello":
-                    self.json({"name": server.name or "Channel Mirror", "deck": server.stamp()})
+                    self.json({"name": server.name or "Channel Mirror", "deck": server.stamp(self.auth[0])})
                 elif path in ("/peer/browse", "/peer/fetch", "/peer/library"):
                     info = {"peer": self.auth[0]}
                     if path == "/peer/fetch":
@@ -240,7 +241,8 @@ class LinkServer:
                                             ";") if re.fullmatch(r"\d{1,2},\d{1,2}", k)][:200])
                         except ValueError:
                             return self.reply(400, "Bad request")
-                    key, now = (self.auth[0], path, server.stamp()) if path != "/peer/fetch" else None, time.time()  # fetch: new offers
+                    key = (self.auth[0], path, server.stamp(self.auth[0])) if path != "/peer/fetch" else None  # fetch: new offers
+                    now = time.time()
                     with server.lock:  # the same read again at once: from memory; a few a minute per linked PC
                         kept = server.reads.get(key)
                         hits = server.hits.setdefault(self.auth[0], [])
@@ -825,7 +827,9 @@ def peer_stamp(answer):
 def peer_ping(peer, me, port=None, timeout=5):
     """peer_hello, and the stamp of its Stream Deck keys: {"name", "deck"}."""
     d = json.loads(peer_call(peer, me, "GET", "/peer/hello", port=port, timeout=timeout))
-    return {"name": peer_name(d.get("name")), "deck": peer_stamp(d)}
+    if not isinstance(d, dict):
+        raise ValueError("The other computer's answer isn't what it should be")
+    return {"name": peer_name(d.get("name") or ""), "deck": peer_stamp(d)}
 
 
 def peer_browse(peer, me, port=None):
@@ -1535,9 +1539,9 @@ def peer_deck(listing, name="Linked computer"):
                 raise ValueError("It has too many keys to show here")
     return {"profiles": lambda: list(profs), "keys": keys, "grid": grid,
             "pages": lambda lb: [(str(pg.get("name", "")), (lb, i)) for i, pg in enumerate(pages[lb])],
-            "device": lambda lb: str(profs[lb].get("device", "")), "sets": listing.get("sets") is True, "stamp": peer_stamp(listing),
+            "device": lambda lb: peer_name(profs[lb].get("device", ""), 200), "sets": listing.get("sets") is True, "stamp": peer_stamp(listing),
             "called": lambda lb: deck_called(name, peer_name(profs[lb].get("device", "") if lb in profs else "", 200)),
-            "devices": [peer_name(d["name"]) for d in some(listing.get("devices"), list) if isinstance(d, dict) and d.get("name")][:16]}
+            "devices": [peer_name(d["name"], 200) for d in some(listing.get("devices"), list) if isinstance(d, dict) and d.get("name")][:16]}
 
 
 def link_token():
