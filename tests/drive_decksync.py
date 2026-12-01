@@ -216,6 +216,27 @@ assert stamp() == hid, "it can tell that a hidden key changed"
 O.update(private=real[0], may_see=real[1])
 deck["undo"](), deck["undo"]()
 assert app.wait(lambda: stamp() == a, 15)
+# what it may see changed, no key did: another stamp too (its open views read again). The real box, then what's private here
+lk, st = app.api("link"), O["state"]
+lk["tree"].selection_set(PEER)
+app.pump(0.3)
+O["private"] = lambda p, *x: True
+lk["obs_allow"].invoke()
+app.pump(1.5)
+all_ = stamp()
+lk["obs_allow"].invoke()
+assert app.wait(lambda: stamp() != all_, 5), "not allowed any more: it goes on showing what it may not see"
+lk["obs_allow"].invoke()
+assert app.wait(lambda: stamp() == all_, 5), "allowed: it goes on showing (private)"
+lk["obs_allow"].invoke()
+O["private"], dirs = real[0], st.pop("rec_dirs", None)
+app.pump(1.5)  # (each from where nothing is waiting to be looked at)
+st["rec_dirs"] = []  # known where OBS records here (not the key's sound): its name is shown
+assert app.wait(lambda: stamp() == all_, 5), "known what's private: it goes on showing (private)"
+app.pump(1.5)
+O["mark"]([snd])  # it's made from an OBS recording now
+assert app.wait(lambda: stamp() != all_, 5), "it's private now: its name goes on being shown"
+st["rec_dirs"] = dirs
 d = json.loads(pg.read_text())
 d["Controllers"][0]["Actions"]["1,0"] = cm.sd_play(snd, "By Stream Deck")
 pg.write_text(json.dumps(d))
@@ -227,6 +248,13 @@ assert not deck["keys"](pg).get("1,0")
 deck["saving"] = saving
 assert app.wait(lambda: stamp() not in (a, b) and deck["keys"](pg).get("1,0"), 20), hub["stamp"]
 assert not deck["pending"]() and len(a) == 16 and "Mine" not in a
+new, peers, wrote = "e" * 32, hub["peers"], next(c.cell_contents for f in deck["listeners"] if f.__name__ == "keys_changed"
+                                                 for c in f.__closure__ if isinstance(c.cell_contents, dict) and "soon" in c.cell_contents)
+app.pump(1.5)
+wrote["by"] = None  # one linked when none was: its stamp is there without a key changing
+hub["peers"] = lambda: [*peers(), {"id": new, "name": "Laptop"}]
+assert app.wait(lambda: hub["stamp"].get(new), 5), "linked after the start: not followed until a key changes"
+hub["peers"] = peers
 ok("this PC's stamp")
 print("this PC's stamp: another for other keys, the same for the same ones, also when Stream Deck itself changed them")
 app.close()

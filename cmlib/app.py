@@ -313,12 +313,16 @@ def gui():
         return key
 
     salt = os.urandom(16)  # (so the stamp tells nothing about the keys, only whether they're others now)
-    wrote = {"at": None, "soon": False}
+    wrote = {"at": None, "soon": False, "by": None}
+
+    def seen_by():
+        """What decides what each linked computer sees of the keys here, besides the keys: ({id: OBS recordings too}, ...)."""
+        return {p["id"]: bool(obs["may_see"](p["id"])) for p in hub["peers"]()}, obs["told_by"]()
 
     def restamp():
         """hub["stamp"]: for each linked computer, the same text for the same keys as it sees them; another one otherwise."""
-        wrote["soon"] = False
-        sees = {p["id"]: bool(obs["may_see"](p["id"])) for p in hub["peers"]()}
+        wrote.update(soon=False, by=seen_by())
+        sees = wrote["by"][0]
         made = {see: hashlib.blake2b(key=salt, digest_size=8) for see in set(sees.values())}
         for lb in editor["profiles"]() if made else ():
             pages = [(n, [(k, a) for k, a in editor["keys"](pf).items() if a]) for n, pf in editor["pages"](lb)]
@@ -334,7 +338,10 @@ def gui():
             root.after(300, restamp)
 
     def watch_deck():
-        """What Stream Deck itself changed, while linked computers may look at it: read here (what's not sent yet stays)."""
+        """What Stream Deck itself changed, while linked computers may look at it: read here (what's not sent yet stays). And
+        what each of them may see, which changes without a key doing so."""
+        if wrote["by"] != seen_by():
+            keys_changed()
         def done(now):
             if not isinstance(now, Exception):
                 if wrote["at"] is None:

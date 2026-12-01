@@ -620,6 +620,11 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
                 return True
         return False
 
+    def told_by():
+        """What private() goes by, to tell whether it may answer otherwise now (asking it about every key takes long)."""
+        return (st.get("rec_dirs") is None, len(oc.get("private", [])), tuple(map(str, own())),
+                {p: at for p, (_, at) in list(reals.items())})
+
     def may_see(pid):
         """OBS recordings may be private: a linked computer is only offered them when it may control OBS here."""
         return any(p["id"] == pid and p.get("obs") is True for p in hub["peers"]())
@@ -671,4 +676,4 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
     return {"remote": remote, "phone": phone, "receive": receive, "stop": stop, "save": save, "vars": v, "state": st, "feed": feed,
             "control": control, "bar": bar, "scenes": scenes, "sources": srcs, "mixer": mix, "volume": vol_s,
             "outputs": outs, "status": lambda: status.cget("text"), "refresh": refresh, "recorded": recorded,
-            "may_see": may_see, "private": private, "mark": remember, "recordings": lambda: st.get("rec")}
+            "may_see": may_see, "private": private, "told_by": told_by, "mark": remember, "recordings": lambda: st.get("rec")}
