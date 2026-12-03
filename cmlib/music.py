@@ -4,7 +4,7 @@ import numpy as np
 import os
 import subprocess
 from pathlib import Path
-from .core import AUDIO_EXT, FFMPEG_DIR, NO_WINDOW, VIDEO_EXT
+from .core import AUDIO_EXT, FFMPEG_DIR, NO_WINDOW, VIDEO_EXT, WINDOWS
 from .mirror import clean_name
 from .link import link_lan_ip, link_private
 from .peers import peer_name
@@ -35,8 +35,11 @@ MUSIC_NOW = FFMPEG_DIR.parent / "Now playing.txt"  # for an OBS Text source on t
 
 def music_local(f):
     r"""True for a file on this PC's own drives (C:\...): never a network share (\\server\..., or /\server\... - Windows
-    would log on to it, sending the user's credentials), a device path or a drive-relative path."""
+    would log on to it, sending the user's credentials), a device path or a drive-relative path. Linux: an absolute
+    path (not //host/...)."""
     import re
+    if not WINDOWS:
+        return os.path.normpath(str(f)).startswith("/") and not os.path.normpath(str(f)).startswith("//")
     return bool(re.match(r"[A-Za-z]:\\(?![\\/])", os.path.normpath(str(f))))
 
 
@@ -115,6 +118,8 @@ def m3u_read(path):
             continue
         if not s or s.startswith("#"):
             continue
+        if not WINDOWS:  # Linux: a list made on Windows too
+            s = s.replace("\\", "/")
         if s.lower().startswith("file:///"):
             s = urllib.parse.unquote(s[8:])
             if not re.match(r"[A-Za-z]:[\\/]", s):
@@ -414,6 +419,8 @@ class MusicOut:
             _fields_ = [("lpData", ctypes.c_void_p), ("dwBufferLength", wintypes.DWORD),
                         ("dwBytesRecorded", wintypes.DWORD), ("dwUser", ctypes.c_size_t), ("dwFlags", wintypes.DWORD),
                         ("dwLoops", wintypes.DWORD), ("lpNext", ctypes.c_void_p), ("reserved", ctypes.c_size_t)]
+        if not WINDOWS:
+            raise OSError("hearing it on this computer isn't available on Linux")
         self.ct, self.lock, self.closed, self.i = ctypes, threading.Lock(), False, 0
         w = self.w = ctypes.windll.winmm
         w.waveOutOpen.argtypes = [ctypes.POINTER(wintypes.HANDLE), wintypes.UINT, ctypes.POINTER(Fmt), ctypes.c_size_t,

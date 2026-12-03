@@ -1,7 +1,7 @@
 """Links: channelmirror:// links on this PC, and sending files between devices on the home network."""
 import subprocess
 from pathlib import Path
-from .core import AUDIO_EXT, FFMPEG_DIR, NO_WINDOW, VIDEO_EXT
+from .core import AUDIO_EXT, FFMPEG_DIR, NO_WINDOW, VIDEO_EXT, WINDOWS
 
 
 # --- links: channelmirror:// links on this PC, and sending files between devices on the home network ---
@@ -47,8 +47,10 @@ def link_parse(link):
         raise ValueError(f"Unknown destination '{to}' (one of: {', '.join(LINK_TARGETS)})")
     import re
     raw = q.get("file", [])
-    if any(not re.match(r"^[A-Za-z]:[\\/]", f) for f in raw):  # a drive on this PC - never a network share
-        raise ValueError("Files in a link need their full path on this PC (like C:\\Sounds\\a.mp3)")
+    local = r"^[A-Za-z]:[\\/]" if WINDOWS else r"^/(?!/)"  # a drive / folder on this PC - never a network share
+    if any(not re.match(local, f) for f in raw):
+        raise ValueError("Files in a link need their full path on this PC (like "
+                         + ("C:\\Sounds\\a.mp3)" if WINDOWS else "/home/you/Sounds/a.mp3)"))
     files = [Path(f) for f in raw]
     if any(f.suffix.lower() not in LINK_EXT for f in files):
         raise ValueError("Links only carry sound, video and picture files")
@@ -78,7 +80,9 @@ def link_to_peer(argv):
 
 
 def link_register(exe, key=LINK_KEY):
-    """Make channelmirror:// links open this exe (per user, no admin)."""
+    """Make channelmirror:// links open this exe (per user, no admin). OSError on Linux: not there."""
+    if not WINDOWS:
+        raise OSError("channelmirror:// links aren't available on Linux")
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
         winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:Mirradeck link")
@@ -88,7 +92,9 @@ def link_register(exe, key=LINK_KEY):
 
 
 def link_registered(key=LINK_KEY):
-    """The command channelmirror:// links run, or None."""
+    """The command channelmirror:// links run, or None (always on Linux)."""
+    if not WINDOWS:
+        return None
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + r"\shell\open\command") as k:
@@ -98,6 +104,8 @@ def link_registered(key=LINK_KEY):
 
 
 def link_unregister(key=LINK_KEY):
+    if not WINDOWS:
+        return
     import winreg
     for sub in (r"\shell\open\command", r"\shell\open", r"\shell", ""):
         try:
@@ -140,7 +148,10 @@ def link_private(ip):
 
 
 def link_public_network():
-    """True when Windows has a connected network marked Public (cafe / hotel Wi-Fi): receiving isn't safe there."""
+    """True when Windows has a connected network marked Public (cafe / hotel Wi-Fi): receiving isn't safe there.
+    Linux has no such mark: False (the firewall is the owner's)."""
+    if not WINDOWS:
+        return False
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-NetConnectionProfile).NetworkCategory"],
                            capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW)

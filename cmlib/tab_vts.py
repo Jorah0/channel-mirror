@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from .core import NO_WINDOW
+from .core import NO_WINDOW, open_path
 from .mirror import clean_name
 from .deck import SD_DIR, SD_FOLDER, sd_beside, sd_folders, sd_keypad, sd_kind, sd_title
 from .dialogs import ui_key_picker
@@ -323,7 +323,7 @@ def vts_tab(page, cfg, deck):
 
     def start_vts():
         try:
-            os.startfile(f"steam://rungameid/{VTS_APPID}")
+            open_path(f"steam://rungameid/{VTS_APPID}")
             return True
         except OSError:
             return False

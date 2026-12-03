@@ -2,7 +2,7 @@
 import copy
 import os
 from pathlib import Path
-from .core import AUDIO_EXT, VIDEO_EXT
+from .core import AUDIO_EXT, VIDEO_EXT, open_path
 from .mirror import audio_tracks, clean_name, sound_name, sounds_name, to_wav
 from .deck import (
     SD_DEFAULT_OUT,
@@ -250,7 +250,7 @@ def ui_key_dialog(parent, action):
 
         def preview():
             if cur[0] and Path(cur[0]["Settings"].get("path", "")).is_file():
-                os.startfile(cur[0]["Settings"]["path"])
+                open_path(cur[0]["Settings"]["path"])
 
         def browse():
             f = filedialog.askopenfilename(parent=win, title="Sound file", filetypes=[

@@ -51,8 +51,20 @@ SETTINGS = Path.home() / ".channel_mirror.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-# first-run setup (or the Transcribe tab) downloads ffmpeg here when it isn't installed / can't transcribe
-FFMPEG_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ChannelMirror" / "ffmpeg"
+WINDOWS = sys.platform == "win32"  # else Linux: secrets in SECRETS, autostart entry, xdg-open, ffmpeg from the system
+
+
+# the app's own folder: %LOCALAPPDATA%\ChannelMirror on Windows, ~/.local/share/ChannelMirror on Linux
+DATA_DIR = (Path(os.environ.get("LOCALAPPDATA") or Path.home()) if WINDOWS else
+            Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")) / "ChannelMirror"
+
+
+# Linux: the secrets the settings name ("file:<id>"), in a file only this user can read (Windows seals them with DPAPI)
+SECRETS = DATA_DIR / "secrets.json"
+
+
+# first-run setup (or the Transcribe tab) downloads ffmpeg here when it isn't installed / can't transcribe (Windows)
+FFMPEG_DIR = DATA_DIR / "ffmpeg"
 
 
 # gyan.dev's builds (the ones ffmpeg.org links for Windows), published with a sha256 per file on GitHub. The full build
@@ -96,6 +108,9 @@ def download_ffmpeg(progress=print, url=None, dest=FFMPEG_DIR, sha256=None, rele
     import urllib.request
     import zipfile
 
+    if not WINDOWS:
+        raise RuntimeError("the download is the Windows build of ffmpeg; on Linux install it with your package manager"
+                           " (sudo apt install ffmpeg)")
     if url is None:
         url, sha256 = ffmpeg_release(release)
     want = sha256
@@ -151,6 +166,36 @@ def atomic_write(path, text):
         tmp.unlink(missing_ok=True)
 
 
+def open_path(p):
+    """Open a file, folder or link (steam://) as the desktop does: os.startfile on Windows, xdg-open on Linux."""
+    if hasattr(os, "startfile"):  # Windows (or a test standing in for it)
+        return os.startfile(p)
+    subprocess.Popen(["xdg-open", str(p)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+if WINDOWS:
+    import winsound as SOUND  # a .wav played on this PC (the level check's before / after)
+else:
+    class SOUND:
+        """winsound's PlaySound on Linux: through ffplay (part of ffmpeg), one sound at a time."""
+        SND_ASYNC, SND_PURGE, SND_FILENAME = 0x1, 0x40, 0x20000
+        _playing = None
+
+        @classmethod
+        def PlaySound(cls, sound, flags=0):
+            if cls._playing:
+                cls._playing.kill()
+                cls._playing = None
+            if sound:
+                try:
+                    cls._playing = subprocess.Popen(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", str(sound)],
+                                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                    stderr=subprocess.DEVNULL)
+                except OSError:  # no ffplay: silent, as winsound is without speakers
+                    pass
+
+
 _SETTINGS_LOCK = threading.Lock()
 
 
@@ -194,21 +239,71 @@ def _dpapi(data, protect):
         kernel.LocalFree(out.pbData)
 
 
+_SECRETS_LOCK = threading.Lock()
+
+
+def _secret_file(text=None, sid=None):
+    """Linux: SECRETS = {id: secret}, 0600 in its 0700 folder. text: kept there (under the id it already has, so saving
+    again adds nothing) -> its id; sid: that secret, or None. OSError when the file can't be read or written."""
+    import json
+    import secrets
+    with _SECRETS_LOCK:
+        try:
+            have = json.loads(SECRETS.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            have = {}
+        except ValueError:
+            raise OSError("the secrets file can't be read") from None
+        if text is None:
+            return have.get(sid) if isinstance(have, dict) else None
+        if not isinstance(have, dict):
+            raise OSError("the secrets file can't be read")
+        found = next((k for k, v in have.items() if v == text), None)
+        if found:
+            return found
+        # ponytail: one no longer named in the settings stays here (as private as the rest); prune if that matters
+        sid = secrets.token_hex(16)
+        SECRETS.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(SECRETS.parent, 0o700)  # also when the folder was made before (open to others)
+        tmp = SECRETS.with_name(f"{SECRETS.name}.{secrets.token_hex(4)}.tmp")
+        try:  # made 0600 from the start: never readable by others, not even for a moment
+            with open(tmp, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as out:
+                out.write(json.dumps({**have, sid: text}))
+                out.flush()
+                os.fsync(out.fileno())  # on disk before it replaces the old one
+            os.replace(tmp, SECRETS)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return sid
+
+
+def secret_sealed(kept):
+    """True when a value from the settings is a kept secret (not one an older version saved in plain text)."""
+    return str(kept or "").startswith("dpapi:" if WINDOWS else ("dpapi:", "file:"))  # Windows: as before
+
+
 def secret_keep(text):
-    """A secret as the settings keep it: sealed with DPAPI for this Windows user ("dpapi:..."). OSError if it can't be."""
+    """A secret as the settings keep it: sealed with DPAPI for this Windows user ("dpapi:..."); on Linux, in the
+    SECRETS file ("file:<id>"). OSError if it can't be."""
     import base64
-    return "dpapi:" + base64.b64encode(_dpapi(str(text).encode(), True)).decode() if text else ""
+    if not text:
+        return ""
+    if not WINDOWS:
+        return "file:" + _secret_file(str(text))
+    return "dpapi:" + base64.b64encode(_dpapi(str(text).encode(), True)).decode()
 
 
 def secret_read(kept):
     """A secret from the settings: unsealed; an old plain value as it is; None when it can't be read here (another
-    user or PC, or damaged)."""
+    user or PC - one sealed on Windows, on Linux - or damaged)."""
     import base64
     import binascii
     kept = str(kept or "")
-    if not kept.startswith("dpapi:"):
+    if not secret_sealed(kept):
         return kept
     try:
+        if kept.startswith("file:"):
+            return _secret_file(sid=kept[5:])
         return _dpapi(base64.b64decode(kept[6:], validate=True), False).decode()
     except (OSError, ValueError, binascii.Error):
         return None

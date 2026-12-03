@@ -21,7 +21,7 @@ app.start()
 lk, obs = app.api("link"), app.api("obs")
 on_disk = {p["id"]: p for p in json.loads(cm.SETTINGS.read_text())["link"]["peers"]}
 old = on_disk["e" * 32]["secret"]
-assert old.startswith("dpapi:") and "ab" * 32 not in old and cm.secret_read(old) == "ab" * 32, on_disk
+assert cm.secret_sealed(old) and "ab" * 32 not in old and cm.secret_read(old) == "ab" * 32, on_disk
 assert on_disk["f" * 32] == gone, on_disk  # can't be read here: kept exactly as it was
 live = {p["id"]: p for p in lk["hub"]["peers"]()}
 assert live["e" * 32]["secret"] == "ab" * 32 and cm.peer_days_left(live["e" * 32]) == 29, live

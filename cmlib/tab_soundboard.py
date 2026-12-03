@@ -1,7 +1,7 @@
 """The soundboard tab."""
 import copy
-import os
 from pathlib import Path
+from .core import open_path
 from .mirror import clean_name, sound_name, sounds_name
 from .link import link_safe_folder
 from .deck import (
@@ -705,7 +705,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
     def preview():
         sel = picked()
         if sel:
-            os.startfile(sounds[sel[0]]["path"])  # ponytail: plays in the default player, not through Stream Deck
+            open_path(sounds[sel[0]]["path"])  # ponytail: plays in the default player, not through Stream Deck
 
     # tree: in-place editing, menu, drag onto keys
     def edit_cell(e):
@@ -1065,7 +1065,7 @@ def streamdeck_tab(page, cfg, made, deck=None):
         except OSError as e:
             return messagebox.showerror("Profile", f"Couldn't write the profile:\n{e}")
         try:
-            os.startfile(out)  # Stream Deck owns .streamDeckProfile: it opens its import prompt
+            open_path(out)  # Stream Deck owns .streamDeckProfile: it opens its import prompt
             status.config(text=f"Sent {len(sounds)} sound(s) to Stream Deck - confirm the import there. File: {out}")
         except OSError:
             status.config(text=f"Stream Deck app not found. Profile saved: {out} (double-click it once installed)")

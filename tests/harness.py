@@ -14,6 +14,7 @@ hand-over port or token of the real app is touched, nothing plays out loud, no n
 listens on 127.0.0.1 only and reaches only a fake VTube Studio API (app.vts_ports). Every message box
 is recorded (app.boxes); questions take answers from app.yes / app.picks / app.texts (default: yes / nothing), so a
 test can never hang on a dialog. A callback error inside Tk fails the test (app.errors)."""
+import atexit
 import ctypes
 import faulthandler
 import functools
@@ -35,7 +36,8 @@ if len(sys.argv) > 1 and os.path.isfile(os.path.join(sys.argv[1], "channel_mirro
     REPO = sys.argv[1]  # run_all.py passes the repo
 sys.path.insert(0, REPO)
 sys.argv = sys.argv[:1]  # the app reads extra words on its command line as dropped files
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import tkinter as tk  # noqa: E402
 from tkinter import filedialog, messagebox, simpledialog, ttk  # noqa: E402
 
@@ -87,8 +89,7 @@ class App:
         self.errors, self.boxes, self.asked, self.sent = [], [], [], []
         self.yes, self.picks, self.texts = [], [], []  # queued answers: ask yes/no, file pickers, typed text
         self.apis, self.played = {}, []  # played: what a level check played to test it (its file's level, or None = stop)
-        import winsound
-        winsound.PlaySound = lambda f, flags=0: self.played.append(cm.sd_listen(f)["level"] if f else None)  # never out loud
+        cm.SOUND.PlaySound = lambda f, flags=0: self.played.append(cm.sd_listen(f)["level"] if f else None)  # never out loud
         tk.Tk.report_callback_exception = lambda root, *a: self.errors.append(a)
         for kind in ("showerror", "showinfo", "showwarning"):
             setattr(messagebox, kind, functools.partial(self._box, kind))
@@ -100,6 +101,10 @@ class App:
         simpledialog.askinteger = lambda title, prompt, **k: self.texts.pop(0) if self.texts else None
         t = self.tmp
         cm.SETTINGS = t / "settings.json"
+        cm.AUTOSTART = t / "autostart" / "ChannelMirror.desktop"  # Linux's: temp too
+        keep = Path(tempfile.mkdtemp(prefix="cm_secrets_"))  # Linux: sealed secrets stay readable after close()
+        atexit.register(shutil.rmtree, keep, True)
+        cm.SECRETS = keep / "secrets.json"
         cm.SETTINGS.write_text(json.dumps({"sd_autosend": False, "theme": "light", "close_to_taskbar": False, **(settings or {})}))
         for name, sub in (("SD_DIR", "StreamDeck"), ("SD_BACKUPS", "Stream Deck backups"),
                           ("SD_OUT", "Stream Deck profiles"), ("VTS_ASSETS", "VTube Studio"),

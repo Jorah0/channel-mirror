@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from .core import BUNDLE, FFMPEG_DIR, NO_WINDOW, SETTINGS, atomic_write, download_ffmpeg
+from .core import BUNDLE, FFMPEG_DIR, NO_WINDOW, SETTINGS, WINDOWS, atomic_write, download_ffmpeg
 
 
 # --- self-install: the one ChannelMirror.exe is also its own installer / updater / uninstaller ---
@@ -19,8 +19,31 @@ UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ChannelMir
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # programs Windows starts at sign-in (per user)
 
 
+# Linux: what the desktop starts at sign-in (the XDG autostart folder); there is no installer there - it runs where it is
+AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / "ChannelMirror.desktop"
+
+
+def desktop_exec(cmd):
+    """A command as a .desktop file's Exec= value: "..." around an argument that needs it, its \\ " ` $ escaped (the
+    file's own \\ doubled on top), % as %%."""
+    esc = {'"': '\\\\"', "`": "\\\\`", "$": "\\\\$", "\\": "\\\\\\\\"}
+
+    def arg(a):
+        a = str(a).replace("%", "%%")
+        if a and not set(a) & set(" \t\n\"'\\><~|&;$*?#()`"):
+            return a
+        return '"' + "".join(esc.get(c, c) for c in a).replace("\n", " ") + '"'
+    return " ".join(arg(a) for a in cmd)
+
+
 def startup_get():
-    """The command Windows runs at sign-in for Mirradeck, or None."""
+    """The command Windows runs at sign-in for Mirradeck (on Linux: the autostart entry's Exec=), or None."""
+    if not WINDOWS:
+        try:
+            lines = AUTOSTART.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return None
+        return next((line[5:] for line in lines if line.startswith("Exec=")), None)
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -30,7 +53,13 @@ def startup_get():
 
 
 def startup_set(cmd):
-    """Start Mirradeck when Windows starts: cmd = the command (a list), or None = don't."""
+    """Start Mirradeck when Windows starts (Linux: when this user signs in): cmd = the command (a list), or None = don't."""
+    if not WINDOWS:
+        if not cmd:
+            return AUTOSTART.unlink(missing_ok=True)
+        AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+        return atomic_write(AUTOSTART, "[Desktop Entry]\nType=Application\nName=Mirradeck\n"
+                                       f"Exec={desktop_exec(cmd)}\nX-GNOME-Autostart-enabled=true\n")
     import winreg
     if cmd:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -108,7 +137,9 @@ def install(src, app_dir=APP_DIR, links=None, reg_key=UNINSTALL_KEY):
 
 
 def installed(reg_key=UNINSTALL_KEY):
-    """The installed exe, or None."""
+    """The installed exe, or None (always on Linux: nothing is installed there)."""
+    if not WINDOWS:
+        return None
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_key) as k:
@@ -167,7 +198,7 @@ def offer_install(root, cfg):
     import tkinter as tk
     from tkinter import messagebox
     here = Path(sys.executable).resolve()
-    if not getattr(sys, "frozen", False) or here.parent == APP_DIR.resolve() or "--portable" in sys.argv:
+    if not WINDOWS or not getattr(sys, "frozen", False) or here.parent == APP_DIR.resolve() or "--portable" in sys.argv:
         return False
     have = installed()
     if not have and cfg.get("portable"):
@@ -239,9 +270,10 @@ def first_run_setup(root):
     tk.Label(frame, text="Welcome to Mirradeck", font=("Segoe UI", 14, "bold")).pack(pady=(10, 6))
     msg = tk.Label(frame, justify="left", wraplength=440, text=(
         "Mirradeck uses ffmpeg (free) to read and write audio and video, and it isn't installed yet.\n\n"
-        "Install it now? About 105 MB is downloaded from gyan.dev's releases on GitHub (the Windows build linked "
-        "from ffmpeg.org; the full one, so the Transcribe tab works too), checked, and saved to:\n"
-        f"{FFMPEG_DIR}\n\nThis only happens once."))
+        + ("Install it now? About 105 MB is downloaded from gyan.dev's releases on GitHub (the Windows build linked "
+           "from ffmpeg.org; the full one, so the Transcribe tab works too), checked, and saved to:\n"
+           f"{FFMPEG_DIR}\n\nThis only happens once." if WINDOWS else
+           "Install it with your package manager (on Ubuntu:  sudo apt install ffmpeg), then start Mirradeck again.")))
     msg.pack()
     bar = tk.Frame(frame)
     bar.pack(pady=(16, 0))
@@ -267,7 +299,8 @@ def first_run_setup(root):
             root.protocol("WM_DELETE_WINDOW", quit_)
 
     go = tk.Button(bar, text="Install ffmpeg", command=install, width=16, font=("Segoe UI", 10, "bold"))
-    go.pack(side="left", padx=6)
+    if WINDOWS:  # Linux: the system's ffmpeg (the download is the Windows build)
+        go.pack(side="left", padx=6)
     stop = tk.Button(bar, text="Quit", command=quit_, width=10)
     stop.pack(side="left", padx=6)
     root.protocol("WM_DELETE_WINDOW", quit_)

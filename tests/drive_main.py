@@ -7,7 +7,8 @@ faulthandler.dump_traceback_later(int(__import__("os").environ.get("CM_TEST_TIME
 from pathlib import Path
 REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # default: this repo
 sys.path.insert(0, REPO)
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import numpy as np
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -23,6 +24,7 @@ cfg.pop("obs", None)  # never the user's real OBS (it would connect by itself if
 cfg.pop("link", None)  # nor their linked computers (receiving would write the real Incoming / nonce files)
 cm.LINK_INBOX = tmp / "Incoming"
 cm.SETTINGS = tmp / "settings.json"
+cm.SECRETS = cm.SETTINGS.with_suffix(".secrets")  # Linux: secrets in a temp file too
 cm.OBS_DIR = tmp / "obs"  # never the real OBS's settings
 cm.SETTINGS.write_text(json.dumps(cfg))
 src = tmp / "song.wav"
@@ -37,6 +39,7 @@ messagebox.askyesno = lambda *a, **k: True  # "delete this key?"
 messagebox.askyesnocancel = lambda *a, **k: closing.append(a) or False  # on close: No = throw changes away
 real = {p: p.stat().st_mtime_ns for p in (cm.SD_DIR / "ProfilesV3").rglob("manifest.json")}
 seen = {}
+DECK = (cm.SD_DIR / "ProfilesV3").is_dir()  # the Stream Deck app is installed (Windows / macOS)
 
 
 def walk(w):
@@ -73,6 +76,8 @@ def tour():
         ed = tabs["Stream Deck editor"]
         nb.select(ed)
         r.update()
+        if not DECK:  # Linux: no Stream Deck app, so no keys to change
+            return r.tk.call(r.protocol("WM_DELETE_WINDOW"))
         import gc
         grid = next(o for o in gc.get_objects() if isinstance(o, cm.DeckGrid) and str(o.frame).startswith(str(ed)))
         used = next(k for k, wdg in grid.tiles.items() if "\n" in str(wdg.cget("text")))  # a key in use
@@ -94,7 +99,7 @@ cm.gui()
 print("outputs:", [o.name for o in seen.get("outs", [])], "durations:", seen.get("decodes"))
 assert seen.get("outs") and all(d and float(d) > 0.9 for d in seen["decodes"]), seen
 assert seen.get("sounds") == len(seen["outs"]), seen
-assert closing and "haven't been sent" in closing[0][1], closing  # asked before throwing the change away
+assert closing and "haven't been sent" in closing[0][1] or not DECK, closing  # asked before throwing the change away
 after = {p: p.stat().st_mtime_ns for p in (cm.SD_DIR / "ProfilesV3").rglob("manifest.json")}
 assert after == real, "the real Stream Deck profiles changed"
 saved = json.loads(cm.SETTINGS.read_text())

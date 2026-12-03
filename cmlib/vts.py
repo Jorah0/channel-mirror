@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from .core import FFMPEG_DIR, NO_WINDOW
+from .core import FFMPEG_DIR, NO_WINDOW, WINDOWS
 from .mirror import natural
 from .deck import sd_uid
 
@@ -199,6 +199,8 @@ def vts_find(names, folders):
 
 
 def vts_running():
+    if not WINDOWS:  # ponytail: VTube Studio is a Windows / macOS app; under Proton its process isn't looked for
+        return False
     r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq VTube Studio.exe", "/NH"], capture_output=True, text=True,
                        creationflags=NO_WINDOW)
     return "vtube studio.exe" in r.stdout.lower()

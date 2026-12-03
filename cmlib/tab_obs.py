@@ -1,7 +1,7 @@
 """The OBS tab."""
 import os
 from pathlib import Path
-from .core import secret_keep, secret_read, settings_put
+from .core import secret_keep, secret_read, secret_sealed, settings_put
 from .deck import sd_comes_from
 from .mirror import clean_name
 from .link import link_public_network
@@ -60,7 +60,7 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
             return secret_keep(text)
         except OSError:  # Windows couldn't seal it: not kept (typed again next time)
             return ""
-    if oc.get("password") and not str(oc["password"]).startswith("dpapi:"):  # plain, from an older version: sealed now
+    if oc.get("password") and not secret_sealed(oc["password"]):  # plain, from an older version: sealed now
         oc["password"] = kept(pw)
         try:
             settings_put(obs=oc)

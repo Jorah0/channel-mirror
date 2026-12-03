@@ -22,7 +22,8 @@ def need_numpy():
         subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "numpy"] + ([] if venv else ["--user"]),
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.CalledProcessError):
-        why = "Mirradeck couldn't install numpy. Install it yourself:  python -m pip install numpy"
+        why = "Mirradeck couldn't install numpy. Install it yourself:  " + (
+            "python -m pip install numpy" if sys.platform == "win32" else "sudo apt install python3-numpy")
         if sys.stderr is None:  # pythonw: no console to say it in
             try:
                 import ctypes
@@ -71,7 +72,7 @@ import cmlib.tab_transcribe
 import cmlib.tab_remote
 import cmlib.app
 
-from cmlib.core import set_shared
+from cmlib.core import SETTINGS, WINDOWS, set_shared
 from pathlib import Path
 from cmlib.app import gui, uninstall_cli
 from cmlib.install import install, shortcut_paths
@@ -119,6 +120,9 @@ if __name__ == "__main__":
             gui()
     elif "--selftest" in sys.argv:
         selftest()
+    elif not WINDOWS and ("--uninstall" in sys.argv or "--install" in sys.argv):
+        sys.exit("Installing is for Windows: on Linux, Mirradeck runs where it is (delete it to remove it; your "
+                 f"settings are {SETTINGS}).")
     elif "--uninstall" in sys.argv:
         uninstall_cli()
     elif "--install" in sys.argv and getattr(sys, "frozen", False):  # silent install for scripts: every shortcut, then done

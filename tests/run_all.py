@@ -49,13 +49,16 @@ if not only:
         failed.append("main window only")
 for name, cmd, limit, env in checks:
     t0 = time.time()
-    p = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    p = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=os.name != "nt",
                          encoding="utf-8", errors="replace", env={**os.environ, "CM_TEST_TIMEOUT": str(limit - 30),
                                                                   **env})
     try:
         out, code = p.communicate(timeout=limit)[0].strip(), p.returncode
     except subprocess.TimeoutExpired:  # stuck: stop it and everything it started (ffmpeg, a second app, windows)
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        else:  # Linux: its own process group (start_new_session)
+            os.killpg(p.pid, 9)
         out, code = (p.communicate()[0] or "").strip() + f"\ntimed out after {limit} s: stopped", "timeout"
     last = out.splitlines()[-1] if out else ""
     ok = code == 0

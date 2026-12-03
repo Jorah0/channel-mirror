@@ -4,7 +4,7 @@ import numpy as np
 import os
 import subprocess
 from pathlib import Path
-from .core import FFMPEG_DIR, NO_WINDOW
+from .core import FFMPEG_DIR, NO_WINDOW, WINDOWS
 from .mirror import SAFE_FORMATS, clean_name, probe, sound_name, sounds_name
 
 
@@ -1305,6 +1305,8 @@ def sd_multis(pages):
 
 
 def sd_running():
+    if not WINDOWS:  # Stream Deck's app is Windows / macOS only
+        return False
     r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq StreamDeck.exe", "/NH"], capture_output=True, text=True,
                        creationflags=NO_WINDOW)
     return "streamdeck.exe" in r.stdout.lower()

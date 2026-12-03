@@ -2,7 +2,7 @@
 import contextlib
 import weakref
 from pathlib import Path
-from .core import AUDIO_EXT
+from .core import AUDIO_EXT, WINDOWS
 from .mirror import media_files, natural
 from .deck import SD_FADES, SD_LEVELS, SD_MODES, SD_OBS_DEFAULT, SD_UP, sd_output_choices, sd_render, sd_set_levels, sd_verify
 from .setup import ui_mode
@@ -42,6 +42,8 @@ ICON = {"mirror": "", "soundboard": "", "editor": "", "import": "", 
         "recorder": "", "vts": "", "music": "", "obs": "", "transcribe": "",
         "link": "", "peers": "", "setup": "", "menu": "", "ok": "", "warn": "",
         "error": "", "info": "", "volume": "", "sync": "", "phone": ""}
+if not WINDOWS:  # Linux: no Fluent icon font - symbols every Ubuntu has (DejaVu Sans)
+    ICON.update(zip(ICON, "⇄▦✎⇩⇅●☺♫◉✍⇋⇆⚙☰✔⚠✖ℹ♪⟳☎"))  # same order as above
 
 
 # for a live switch: which widget options hold a background or a text colour, and the palette keys for each
@@ -75,12 +77,18 @@ def ui_fonts(root):
 
     def pick(*names):
         return next((n for n in names if n in have), names[-1])
+    zoom = max(1.0, root.winfo_fpixels("1p") / (96 / 72))
+    if not WINDOWS:  # Linux: Ubuntu's own font where it's installed, else DejaVu (always there; wider, so a size less)
+        text, mono = pick("Ubuntu", "Noto Sans", "DejaVu Sans"), pick("Ubuntu Mono", "DejaVu Sans Mono")
+        return UI.update(font=(text, 9), small=(text, 7), caption=(text, 8), strong=(text, 9, "bold"),
+                         label=(text, 7, "bold"), section=(text, 10, "bold"), title=(text, 14, "bold"), mono=(mono, 9),
+                         icon=("DejaVu Sans", 11), icon_small=("DejaVu Sans", 9), zoom=zoom)
     text, semi = pick("Segoe UI Variable Text", "Segoe UI"), pick("Segoe UI Variable Text Semibold", "Segoe UI Semibold")
     icon = pick("Segoe Fluent Icons", "Segoe MDL2 Assets")
     UI.update(font=(text, 10), small=(text, 8), caption=(text, 9), strong=(semi, 10), label=(semi, 8),
               section=(semi, 11), title=(pick("Segoe UI Variable Display Semib", "Segoe UI Semibold"), 16),
               mono=(pick("Cascadia Mono", "Consolas"), 10), icon=(icon, 12), icon_small=(icon, 10),
-              zoom=max(1.0, root.winfo_fpixels("1p") / (96 / 72)))
+              zoom=zoom)
 
 
 def ui_titlebar(win, redraw=False):
@@ -538,14 +546,15 @@ def ui_sidebar(root, nb, groups, cfg):
     for key, fn in (("<Up>", lambda e: step(-1, False)), ("<Down>", lambda e: step(1, False)),
                     ("<Home>", lambda e: step(-len(order), False)), ("<End>", lambda e: step(len(order), False))):
         side.bind(key, fn)
-    for key, d in (("<Control-Tab>", 1), ("<Control-Shift-Tab>", -1)):
+    back = ["<Control-Shift-Tab>"] + ([] if WINDOWS else ["<Control-ISO_Left_Tab>"])  # X11: Shift+Tab is ISO_Left_Tab
+    for key, d in [("<Control-Tab>", 1)] + [(k, -1) for k in back]:
         root.bind(key, lambda e, d=d: step(d))
     side.bind("<FocusIn>", lambda e: (st.update(focus=True), show()))
     side.bind("<FocusOut>", lambda e: (st.update(focus=False), show()))
     nb.bind("<<NotebookTabChanged>>", show, add="+")
 
-    def narrow():
-        return root.winfo_width() < px(1280)
+    def narrow():  # not shown yet = narrow, so the window's minimum size counts icons only (X11 knows the width early)
+        return not WINDOWS and not root.winfo_ismapped() or root.winfo_width() < px(1280)
 
     def fit():
         compact = narrow() or bool(cfg.get("nav_compact"))
@@ -1018,7 +1027,7 @@ def ui_level_report(parent, rows, names, preset, act="Apply"):
     import shutil
     import tempfile
     import tkinter as tk
-    import winsound
+    from .core import SOUND as winsound  # Linux: ffplay
     from tkinter import ttk
     win = tk.Toplevel(parent)
     win.title("Sound levels")

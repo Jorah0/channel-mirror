@@ -1,7 +1,8 @@
-"""Screen recorder: an area of a monitor -> a video file, through ffmpeg's Windows screen grabber."""
+"""Screen recorder: an area of a monitor -> a video file, through ffmpeg's screen grabber (Windows; X11 on Linux)."""
+import os
 import subprocess
 from pathlib import Path
-from .core import NO_WINDOW
+from .core import NO_WINDOW, WINDOWS
 
 
 # --- screen recorder: an area of a monitor -> a video file, through ffmpeg's Windows screen grabber ---
@@ -9,7 +10,9 @@ def rec_pm(f, *args):
     """f(*args) with this thread "per-monitor DPI aware": every position in real desktop pixels, the ones ffmpeg
     records. Windows made in here stay that way. The app itself is only "system DPI aware", and Windows' sums for such
     windows on a monitor at another scaling are unreliable (the same window lands right, or 1.5x off), so the recorder's
-    on-screen windows (outline, button, drag layer) are made and moved in here. Older Windows: just f(*args)."""
+    on-screen windows (outline, button, drag layer) are made and moved in here. Older Windows, Linux: just f(*args)."""
+    if not WINDOWS:
+        return f(*args)
     import ctypes
     u = ctypes.windll.user32
     try:
@@ -26,7 +29,12 @@ def rec_pm(f, *args):
 
 def rec_monitors():
     """[(label, left, top, width, height)] of the monitors in real pixels on the desktop (what ffmpeg records; the
-    main one at 0,0, others can be negative), left one first."""
+    main one at 0,0, others can be negative), left one first. Linux: the whole X screen, as one."""
+    if not WINDOWS:
+        import tkinter
+        r = tkinter._default_root  # ponytail: one X screen; per-monitor areas (xrandr) if someone needs them
+        w, h = (r.winfo_screenwidth(), r.winfo_screenheight()) if r else (1920, 1080)
+        return [(f"Monitor 1 (main): {w} x {h} at 0,0", 0, 0, w, h)]
     import ctypes
     from ctypes import wintypes
     u = ctypes.windll.user32
@@ -56,7 +64,9 @@ def rec_monitors():
 def rec_overlay(win, clickthrough=True):
     """Make a Tk window an overlay: no taskbar button; left out of screen recordings (Windows 10 2004+), so the
     outline and controls never show up in the video; clickthrough = clicks go to what's underneath.
-    Returns whether Windows agreed to leave it out of recordings (False before Windows 10 2004)."""
+    Returns whether Windows agreed to leave it out of recordings (False before Windows 10 2004, and on Linux)."""
+    if not WINDOWS:
+        return False
     import ctypes
     u = ctypes.windll.user32
     win.update_idletasks()
@@ -108,9 +118,11 @@ def rec_command(area, fps, out, mouse=True):
     enc = (["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "20", "-pix_fmt", "yuv420p"]
            if rec_codec() == "libx264" else ["-c:v", "mpeg4", "-q:v", "3"])
     enc += ["-g", str(max(2, int(fps) * 2))]  # a keyframe (and so a finished piece of file) every 2 s
-    return ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "gdigrab", "-framerate", str(int(fps)),
-            "-draw_mouse", "1" if mouse else "0", "-offset_x", str(x), "-offset_y", str(y), "-video_size",
-            f"{w}x{h}", "-i", "desktop", *enc,
+    grab = (["-f", "gdigrab", "-framerate", str(int(fps)), "-draw_mouse", "1" if mouse else "0", "-offset_x", str(x),
+             "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"] if WINDOWS else
+            ["-f", "x11grab", "-framerate", str(int(fps)), "-draw_mouse", "1" if mouse else "0", "-video_size",
+             f"{w}x{h}", "-i", f"{os.environ.get('DISPLAY') or ':0'}+{x},{y}"])  # Wayland: only X11 windows show
+    return ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *grab, *enc,
             # written in self-contained pieces: a recording cut off (crash, killed) still plays, and Stop is instant
             # (a piece at least every 0.5 s: a crash loses half a second at most)
             "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "500000",

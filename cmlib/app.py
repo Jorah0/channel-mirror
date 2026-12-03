@@ -9,7 +9,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from .core import AUDIO_EXT, BUNDLE, FFMPEG_DIR, OUTPUT_TYPES, SETTINGS, SOURCES, TARGETS, VIDEO_EXT, atomic_write
+from .core import (AUDIO_EXT, BUNDLE, FFMPEG_DIR, OUTPUT_TYPES, SETTINGS, SOURCES, TARGETS, VIDEO_EXT, WINDOWS,
+                   atomic_write, open_path)
 from .install import VERSION, first_run_setup, offer_install, uninstall
 from .mirror import (
     OUT_SUBDIR,
@@ -112,16 +113,19 @@ def gui():
         cfg = {}
     setup_apply(cfg.get("paths"))  # folders picked in the Setup tab, before anything looks for them
     ui_palette(cfg.get("theme", "system"))
-    try:
-        import ctypes
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on scaled Windows displays
-    except (AttributeError, OSError):
-        pass
+    if WINDOWS:
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on scaled Windows displays
+        except (AttributeError, OSError):
+            pass
     items = []  # (path, info, rms)
     root = tk.Tk()
     ui_theme(root)
-    if (BUNDLE / "icon.ico").exists():
+    if WINDOWS and (BUNDLE / "icon.ico").exists():
         root.iconbitmap(default=str(BUNDLE / "icon.ico"))
+    elif (BUNDLE / "icon.png").exists():  # Linux: Tk takes no .ico
+        root.iconphoto(True, tk.PhotoImage(file=str(BUNDLE / "icon.png")))
     if offer_install(root, cfg):  # started the installed copy instead
         root.destroy()
         return
@@ -637,7 +641,7 @@ def gui():
     def open_out():
         folder = Path(out_var.get().strip()) if out_var.get().strip() else (out_folder(items[0][0]) if items else None)
         if folder and folder.is_dir():
-            os.startfile(folder)
+            open_path(folder)
         else:
             status.config(text="The output folder doesn't exist yet - it's created on the first Run.")
 
@@ -770,8 +774,8 @@ def gui():
             lst.selection_set(it)
         if lst.selection():
             src = items[int(lst.selection()[0])][0]
-            ui_menu(lst, e, [("Play file", lambda: os.startfile(src)),
-                             ("Open file's folder", lambda: os.startfile(src.parent)), None,
+            ui_menu(lst, e, [("Play file", lambda: open_path(src)),
+                             ("Open file's folder", lambda: open_path(src.parent)), None,
                              ("Remove   Del", remove_selected)])
     lst.bind("<Button-3>", file_menu)
     ui_keys(page, {"<Delete>": remove_selected, "<Control-a>": lambda: lst.selection_set(lst.get_children())})

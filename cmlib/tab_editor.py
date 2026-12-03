@@ -1,8 +1,7 @@
 """The editor tab."""
 import json
-import os
 from pathlib import Path
-from .core import AUDIO_EXT
+from .core import AUDIO_EXT, WINDOWS, open_path
 from .mirror import clean_name, sound_folders
 from .deck import (
     SD_AUTO,
@@ -92,7 +91,9 @@ def sd_editor_tab(page, cfg, made=()):
 
     if not (SD_DIR / "ProfilesV3").is_dir():
         ttk.Label(page, text="No local Stream Deck install found (looked in %APPDATA%\\Elgato\\StreamDeck).\n"
-                             "Install the Stream Deck app, then reopen Mirradeck.", justify="left"
+                             "Install the Stream Deck app, then reopen Mirradeck." if WINDOWS else
+                             "The Stream Deck app is for Windows and macOS: its keys can't be edited on Linux.\n"
+                             "A linked Windows PC's Stream Deck can (Linked computers).", justify="left"
                   ).pack(padx=20, pady=20, anchor="w")
         return
     plugged = sd_connected()
@@ -1006,7 +1007,7 @@ def sd_editor_tab(page, cfg, made=()):
     def preview(pos):
         for s in sd_sounds(keys_now().get(pos)):
             if Path(s["Settings"].get("path", "")).is_file():
-                return os.startfile(s["Settings"]["path"])
+                return open_path(s["Settings"]["path"])
         status.config(text="That key has no sound file that can be played.")
 
     def combine(kind):

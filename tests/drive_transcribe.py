@@ -16,6 +16,10 @@ import time
 import zipfile
 from pathlib import Path
 
+if sys.platform != "win32":  # the spoken sentence comes from Windows' own voice (System.Speech)
+    print("SKIPPED: the test speech is made by Windows' text-to-speech; on Linux, Transcribe also needs ffmpeg 8 with whisper")
+    sys.exit(0)
+
 os.environ.setdefault("CM_TEST_TIMEOUT", "1100")  # the harness watchdog: a long, bounded limit (run_all sets its own)
 from harness import App, walk  # noqa: E402
 

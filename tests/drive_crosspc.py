@@ -16,7 +16,8 @@ import os
 from pathlib import Path
 REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # default: this repo
 sys.path.insert(0, REPO)
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import numpy as np
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -100,6 +101,7 @@ cm.sd_push = lambda writes, folders, sd_dir=None, backups=None, was=None: (
     pushed.append(sorted(writes)), cm.sd_save(writes, folders, tmp / "B_SD", tmp / "B_backups"))[1]
 cm.sd_start, cm.sd_running, cm.sd_connected = (lambda: None), (lambda: False), (lambda: set())
 cm.SETTINGS = tmp / "b_settings.json"
+cm.SECRETS = cm.SETTINGS.with_suffix(".secrets")  # Linux: secrets in a temp file too
 cm.SETTINGS.write_text(json.dumps({"theme": "light", "sd_autosend": False, "close_to_taskbar": False, "recorder": {"folder": str(tmp / "rec")}}))
 cm.LINK_INBOX = tmp / "B_Incoming"
 cm.LinkServer = functools.partial(cm.LinkServer, host="127.0.0.1")
@@ -226,7 +228,10 @@ def tour():
                 ps = json.loads(f.read_text())["link"]["peers"]
             except (OSError, ValueError, KeyError):  # not written yet
                 return {}
-            assert all(p_["secret"].startswith("dpapi:") for p_ in ps), ps
+            assert all(cm.secret_sealed(p_["secret"]) for p_ in ps), ps
+            if not cm.WINDOWS:  # Linux: each PC's secrets sit in a file beside its settings
+                box = json.loads(f.with_suffix(".secrets").read_text())
+                return {p_["name"]: box[p_["secret"][5:]] for p_ in ps}
             return {p_["name"]: cm.secret_read(p_["secret"]) for p_ in ps}
         # saved at once on both PCs (a crash now doesn't lose the link), sealed
         wait(lambda: kept(work / "a_settings.json").get("PC-B") == pa["secret"], 10, "pairing saved on PC-A")

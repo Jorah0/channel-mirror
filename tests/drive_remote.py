@@ -39,6 +39,9 @@ from cmlib.selftest import FakeObs, FakeVts, remote_call
 EDGE = next((p for p in (Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Microsoft/Edge/Application"
                          / "msedge.exe", Path(os.environ.get("ProgramFiles", "C:/Program Files")) /
                          "Microsoft/Edge/Application/msedge.exe") if p.is_file()), None)
+if not EDGE and sys.platform != "win32":  # Linux: Edge is the browser this drives (its DevTools port)
+    print("SKIPPED: Microsoft Edge isn't installed - the phone remote's web app is tested in it (on Windows)")
+    sys.exit(0)
 assert EDGE, "Microsoft Edge isn't installed - the phone remote's web app needs a real browser to be tested"
 tmp = Path(tempfile.mkdtemp(prefix="cm_remote_"))
 SHOTS = os.environ.get("CM_SHOTS")  # a folder: screenshots of the phone's screens go there (to look at by eye)
@@ -238,7 +241,7 @@ try:
     assert d["name"] == "Test phone" and js("JSON.parse(localStorage.getItem('cm.remote.device')).key") == d["key"]
     assert not Rm["state"]["code"] and Rm["tree"].get_children() == (d["id"],)
     kept = json.loads(cm.SETTINGS.read_text())["remote"]["devices"][0]  # written at once, the key sealed
-    assert kept["id"] == d["id"] and kept["key"].startswith("dpapi:") and d["key"] not in json.dumps(kept)
+    assert kept["id"] == d["id"] and cm.secret_sealed(kept["key"]) and d["key"] not in json.dumps(kept)
     must(lambda: js("document.getElementById('conn').className") == "pill ok", 15, "connected")
     assert js("document.getElementById('pcname').textContent") and not js("document.getElementById('tabs').hidden")
     print("paired: refused on the PC once, then allowed; the phone shows Connected")
@@ -326,7 +329,7 @@ try:
     must(lambda: R["state"]["proc"] is None and list((tmp / "rec").glob("*.mp4")), 20, "recording stopped, kept")
     app.button("Allow in VTube Studio", page).invoke()
     must(lambda: Rm["vars"]["vts"].get().startswith("Allowed"), 15, "allowed in VTube Studio")
-    assert fake_vts.asked == 1 and json.loads(cm.SETTINGS.read_text())["remote"]["vts_token"].startswith("dpapi:")
+    assert fake_vts.asked == 1 and json.loads(cm.SETTINGS.read_text())["remote"]["vts_token"].startswith(("dpapi:", "file:"))
     must(lambda: texts("#bgs .tile") == ["Stars", "Rain"], 15, "backgrounds on the phone")
     assert js("document.getElementById('vtsmodel').textContent") == "Model: Wolf"
     cdp.shot("5 capture")

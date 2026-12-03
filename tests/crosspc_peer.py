@@ -9,7 +9,8 @@ import os
 from pathlib import Path
 REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # default: this repo
 sys.path.insert(0, REPO)
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 import channel_mirror as cm
@@ -52,6 +53,7 @@ cm.sd_connected = lambda: set()
 cm.vts_assets = lambda: []
 cm.VTS_ASSETS = work / "A_VTS" / "StreamingAssets"
 cm.SETTINGS = work / "a_settings.json"
+cm.SECRETS = cm.SETTINGS.with_suffix(".secrets")  # Linux: secrets in a temp file too
 cm.LINK_INBOX = work / "A_Incoming"
 cm.LinkServer = functools.partial(cm.LinkServer, host="127.0.0.1")
 cm.link_lan_ip = lambda: "127.0.0.1"

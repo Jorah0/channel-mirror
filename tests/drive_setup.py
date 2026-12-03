@@ -8,7 +8,8 @@ faulthandler.dump_traceback_later(int(__import__("os").environ.get("CM_TEST_TIME
 from pathlib import Path
 REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # default: this repo
 sys.path.insert(0, REPO)
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import channel_mirror as cm
@@ -47,10 +48,14 @@ pg.write_text(json.dumps({"Controllers": [{"Type": "Keypad", "Actions": {}}]}))
 ff, inbox, rec = tmp / "ff", tmp / "inbox", tmp / "rec"
 ff.mkdir()
 cm.SETTINGS = tmp / "settings.json"
+cm.SECRETS = cm.SETTINGS.with_suffix(".secrets")  # Linux: secrets in a temp file too
 cm.OBS_DIR = tmp / "obs"  # never the real OBS's settings
 cm.SETTINGS.write_text(json.dumps({"theme": "light", "sd_autosend": False, "tab": 9}))  # 9 = Setup, as 2.1 saved it (by number)
 REAL_SD = cm.SD_DIR
+DECK = (REAL_SD / "ProfilesV3").is_dir()  # the Stream Deck app installed (Windows / macOS): its editor tab is built
 cm.RUN_KEY = r"Software\ChannelMirrorTest\Run"  # start-with-Windows goes here, never the real Run key
+cm.AUTOSTART = tmp / "autostart" / "ChannelMirror.desktop"  # Linux: and its autostart entry here
+BOOT = "Start Mirradeck when " + ("Windows starts" if cm.WINDOWS else "you sign in")
 
 
 def walk(w):
@@ -89,6 +94,8 @@ def check(page, text):
 
 
 def dark_titlebar(w):
+    if not hasattr(ctypes, "windll"):  # Linux: the window manager draws the title bar
+        return None
     hwnd, v = ctypes.windll.user32.GetParent(w.winfo_id()), ctypes.c_int(-1)
     ok = ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 20, ctypes.byref(v), ctypes.sizeof(v)) == 0
     return v.value if ok else None
@@ -105,7 +112,7 @@ def tour1():
         assert grids, "no key grid drawn"
         legend = [w for w in walk(r) if isinstance(w, tk.Label) and str(w.cget("bg")).lower() == cm.UI_LIGHT["sound"]]
         trees = [w for w in walk(r) if isinstance(w, ttk.Treeview) and w.tag_configure("missing", "foreground")]
-        assert legend and trees
+        assert legend and trees or not DECK
         # Dark: styles, classic widgets, tiles, row colours, title bars
         titlebars.clear()
         radio(page, "Dark")
@@ -170,9 +177,9 @@ def tour1():
         r.deiconify()
         r.update()
         assert cm.startup_get() is None
-        check(page, "Start Mirradeck when Windows starts")
+        check(page, BOOT)
         assert "--minimized" in cm.startup_get() and "channel_mirror.py" in cm.startup_get(), cm.startup_get()
-        check(page, "Start Mirradeck when Windows starts")
+        check(page, BOOT)
         assert cm.startup_get() is None
         # Restart: closes like the close button (settings saved), then starts the app again
         next(b for b in walk(page) if isinstance(b, ttk.Button) and b.cget("text") == "Restart now").invoke()
@@ -218,7 +225,8 @@ assert "sd_dir" not in saved["paths"] and len(launched) == 1, (saved, launched) 
 subprocess.Popen = real_popen
 assert not popups, popups  # no message box was needed
 shutil.rmtree(tmp, ignore_errors=True)
-import winreg
-winreg.DeleteKey(winreg.HKEY_CURRENT_USER, cm.RUN_KEY)  # the test key (left empty above)
-winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\ChannelMirrorTest")
+if cm.WINDOWS:
+    import winreg
+    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, cm.RUN_KEY)  # the test key (left empty above)
+    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\ChannelMirrorTest")
 print("setup tab ok: light/dark/follow live, folders picked + Auto + applied at next start, restart command, close to taskbar + toggle, start with Windows")

@@ -1,5 +1,6 @@
 """The setup tab."""
 from pathlib import Path
+from .core import WINDOWS
 from . import install
 from .setup import app_command, SETUP_ITEMS, SETUP_RESTART, setup_apply, setup_auto, setup_check, setup_reset, ui_mode
 from .ui import UI, ui_switch
@@ -42,7 +43,7 @@ def setup_tab(page, cfg, live, restart):
                     variable=to_bar, command=lambda: cfg.__setitem__("close_to_taskbar", to_bar.get())
                     ).pack(side="left", padx=(0, 18))
     boot = tk.BooleanVar(value=bool(install.startup_get()))
-    ttk.Checkbutton(wf, text="Start Mirradeck when Windows starts (minimized)", variable=boot,
+    ttk.Checkbutton(wf, text=f"Start Mirradeck when {'Windows starts' if WINDOWS else 'you sign in'} (minimized)", variable=boot,
                     command=lambda: install.startup_set(app_command() + ["--minimized"] if boot.get() else None)
                     ).pack(side="left")
 

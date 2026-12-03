@@ -14,6 +14,9 @@ FONT_DIR = Path(os.environ.get("WINDIR") or r"C:\Windows") / "Fonts"
 # tried in order for each character: Latin / Greek / Cyrillic / Hebrew / Arabic first, then wider coverage, CJK, Korean,
 # Indian scripts; a font Windows doesn't have (or that may not be embedded) is skipped
 PDF_FONTS = ("arial.ttf", "segoeui.ttf", "msyh.ttc", "malgun.ttf", "Nirmala.ttc", "nirmala.ttf", "seguisym.ttf")
+if os.name != "nt":  # Linux: Ubuntu's own (DejaVu; Noto; Droid Sans Fallback: Chinese, Japanese; Nanum: Korean)
+    PDF_FONTS = tuple("/usr/share/fonts/truetype/" + n for n in (
+        "dejavu/DejaVuSans.ttf", "noto/NotoSans-Regular.ttf", "droid/DroidSansFallbackFull.ttf", "nanum/NanumGothic.ttf"))
 
 
 def xml_text(s):

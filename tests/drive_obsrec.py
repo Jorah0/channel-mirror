@@ -2,7 +2,6 @@
 real ones), listed newest first in every format OBS writes, picked, converted to wav (the audio track asked for), kept in
 a folder, and put on a Stream Deck key (a randomizer, a folder, a sound key, an empty one) or sent to a linked computer.
 A recording that can't be converted is said and stops nothing. A linked computer sees them only when it may control OBS."""
-import _winapi
 import json
 import os
 import subprocess
@@ -10,6 +9,11 @@ import threading
 import time
 import wave
 from pathlib import Path
+
+if os.name == "nt":
+    from _winapi import CreateJunction as junction
+else:  # Linux: a symlink is the other name for a folder
+    junction = os.symlink
 
 
 from harness import App
@@ -252,15 +256,15 @@ assert "in Channel Mirror recordings.mp4" in got and not set(got) & {two.name, o
 # the recorder's folder is OBS's: the same files under another name of the folder (a junction) - and so are they
 rec_dir.set(str(vid))
 assert not set(offered()) & {two.name, one.name, "in 2026-11.mp4"}, sorted(offered())
-_winapi.CreateJunction(str(vid), str(app.tmp / "other way in"))
+junction(str(vid), str(app.tmp / "other way in"))
 rec_dir.set(str(app.tmp / "other way in"))
 assert (app.tmp / "other way in" / one.name).is_file() and not set(offered()) & {two.name, one.name, "in 2026-11.mp4"}
-_winapi.CreateJunction(str(vid / "Channel Mirror recordings"), str(app.tmp / "mine by another name"))
+junction(str(vid / "Channel Mirror recordings"), str(app.tmp / "mine by another name"))
 rec_dir.set(str(app.tmp / "mine by another name"))
 assert "in Channel Mirror recordings.mp4" in offered()
 rec_dir.set(str(app.tmp))
 (app.tmp / "real place").mkdir()  # and OBS's own folder given by its other name: the files there by their real one
-_winapi.CreateJunction(str(app.tmp / "real place"), str(app.tmp / "OBS by another name"))
+junction(str(app.tmp / "real place"), str(app.tmp / "OBS by another name"))
 assert not O["private"](app.tmp / "real place" / "x.mp4")
 O["mark"]([app.tmp / "OBS by another name"])
 assert O["private"](app.tmp / "real place" / "x.mp4")

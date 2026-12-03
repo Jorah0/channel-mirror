@@ -15,6 +15,10 @@ import tempfile
 import time
 from pathlib import Path
 
+if sys.platform != "win32":  # its pixel checks read Windows' own window rectangles and capture exclusion
+    print("SKIPPED: the recorder's exact-pixel checks are Windows-only (Linux records through x11grab)")
+    sys.exit(0)
+
 from harness import App, walk
 from pattern_window import CORNERS, MAGENTA, pattern
 

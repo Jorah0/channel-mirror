@@ -1,7 +1,6 @@
 """The recorder tab."""
-import os
 from pathlib import Path
-from .core import NO_WINDOW
+from .core import NO_WINDOW, WINDOWS, open_path
 from .recorder import (
     REC_DEST,
     REC_PEER,
@@ -125,7 +124,7 @@ def recorder_tab(page, cfg):
         tv.heading(c, text=h)
         tv.column(c, width=w_, stretch=c in ("file", "folder"))
     tv.pack(fill="both", expand=True)
-    tv.bind("<Double-1>", lambda e: tv.focus() and os.startfile(tv.focus()))
+    tv.bind("<Double-1>", lambda e: tv.focus() and open_path(tv.focus()))
 
     def mon():
         if st["proc"] is not None:  # while recording: the monitor it's recording
@@ -160,7 +159,7 @@ def recorder_tab(page, cfg):
         show = ok and (st["shown"] or recording)
         _, mx, my, mw, mh = mon()
         # the outline, the button and the drag layer live in real desktop pixels (see rec_pm): made and moved in there
-        if show and v["outline"].get():
+        if show and v["outline"].get() and WINDOWS:  # Linux: Tk has no see-through colour there, so no outline
             ol = st["outline"]
             if ol is None or not ol.winfo_exists():
                 ol = st["outline"] = rec_pm(tk.Toplevel, page)
@@ -267,7 +266,7 @@ def recorder_tab(page, cfg):
     def open_folder():
         f = Path(v["folder"].get().strip() or ".")
         if f.is_dir():
-            os.startfile(f)
+            open_path(f)
         else:
             status.config(text="That folder doesn't exist yet - it's made when the first recording is saved.")
 

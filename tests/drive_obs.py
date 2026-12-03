@@ -64,7 +64,7 @@ app.obs_ports.add(fake.port)
 cm = app.cm
 app.start()
 on_disk = json.loads(cm.SETTINGS.read_text())["obs"]["password"]  # sealed at once (DPAPI), still the same password
-assert on_disk.startswith("dpapi:") and "pw-old" not in on_disk and cm.secret_read(on_disk) == "pw-old", on_disk
+assert cm.secret_sealed(on_disk) and "pw-old" not in on_disk and cm.secret_read(on_disk) == "pw-old", on_disk
 assert app.api("obs")["vars"]["password"].get() == "pw-old"
 print("an old plain OBS password: sealed in the settings at start, still filled in")
 app.root.geometry("1400x900+0+0")
@@ -376,7 +376,7 @@ assert not [x for x in a_log() if "error" in x], [x for x in a_log() if "error" 
 saved = app.close()["obs"]
 fake.stop()
 assert saved["port"] == fake.port and saved["connect"] is True, saved
-assert saved["password"].startswith("dpapi:") and cm.secret_read(saved["password"]) == "pw-b", saved  # sealed
+assert cm.secret_sealed(saved["password"]) and cm.secret_read(saved["password"]) == "pw-b", saved  # sealed
 assert saved["feed_share"] is True and len(saved["feed_token"]) == 32 and saved["feed_token"] in feed_url, saved
 assert not any(r[0] not in ("GetSceneList", "SetCurrentProgramScene", "GetSceneItemList", "SetSceneItemEnabled",
                             "GetInputList", "GetInputMute", "GetInputVolume", "SetInputMute", "SetInputVolume",

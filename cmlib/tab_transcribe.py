@@ -1,6 +1,5 @@
 """The transcribe tab."""
-import os
-from .core import AUDIO_EXT, FFMPEG_DIR, VIDEO_EXT, download_ffmpeg
+from .core import AUDIO_EXT, FFMPEG_DIR, VIDEO_EXT, WINDOWS, download_ffmpeg, open_path
 from .mirror import media_files
 from .ui import ui_background, ui_empty
 from .transcribe import (
@@ -179,11 +178,14 @@ def transcribe_tab(page, cfg):
             st["engine"] = whisper_ok()
             engine_l.config(text="" if st["engine"] else
                             "This PC's ffmpeg can't transcribe: it has no whisper filter (it needs ffmpeg 8 or newer, "
-                            "built with whisper). Press Start to download one that can (about 105 MB, once).")
+                            "built with whisper). " + ("Press Start to download one that can (about 105 MB, once)."
+                                                       if WINDOWS else "On Linux, put one that can on the PATH."))
         return st["engine"]
 
     def get_engine():
         """Download the full ffmpeg build (with whisper) into Mirradeck's own folder, then start."""
+        if not WINDOWS:  # the download is the Windows build
+            return messagebox.showinfo("Transcribe", engine_l.cget("text"), parent=page)
         if not messagebox.askyesno("Transcribe", "This PC's ffmpeg can't transcribe (it has no whisper filter).\n\n"
                                    "Download one that can? About 105 MB from gyan.dev's releases on GitHub (the Windows "
                                    f"build linked from ffmpeg.org), checked, and saved to\n{FFMPEG_DIR}\n\n"
@@ -219,7 +221,7 @@ def transcribe_tab(page, cfg):
         if not it or not it["out"]:
             return show_status("Nothing transcribed yet - pick a finished file.")
         f = next(iter(it["out"].values()))
-        os.startfile(f.parent if folder else f)
+        open_path(f.parent if folder else f)
     tv.bind("<Double-1>", lambda e: open_result())
 
     def start():

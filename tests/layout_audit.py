@@ -6,7 +6,8 @@ import faulthandler  # never stuck: still running after CM_TEST_TIMEOUT s (defau
 faulthandler.dump_traceback_later(int(__import__("os").environ.get("CM_TEST_TIMEOUT", "300")), exit=True)
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import tkinter as tk
 from tkinter import ttk
 import channel_mirror as cm
@@ -20,6 +21,7 @@ if SCALE:  # pretend the display scaling is different (1.3333 = 100%)
     cm.ui_theme = lambda r: (r.tk.call("tk", "scaling", float(SCALE)), _theme(r))[1]
 tmp = Path(tempfile.mkdtemp())
 cm.SETTINGS = tmp / "settings.json"
+cm.SECRETS = cm.SETTINGS.with_suffix(".secrets")  # Linux: secrets in a temp file too
 if os.environ.get("CM_THEME"):  # light / dark / system
     cm.SETTINGS.write_text(json.dumps({"theme": os.environ["CM_THEME"]}))
 cm.sd_push = lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not send"))
@@ -81,7 +83,7 @@ def tour():
         r.update()
         name = nb.tab(t, "text")
         tab = r.nametowidget(t)
-        if name == "Stream Deck editor":
+        if name == "Stream Deck editor" and (cm.SD_DIR / "ProfilesV3").is_dir():  # Linux: no Stream Deck app, a note
             for g in cm.GOAL_HELP:
                 next(b for b in walk(tab) if isinstance(b, ttk.Radiobutton) and b.cget("text") == g).invoke()
                 r.update()

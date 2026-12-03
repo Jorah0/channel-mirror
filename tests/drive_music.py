@@ -14,7 +14,8 @@ import os
 from pathlib import Path
 REPO = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # default: this repo
 sys.path.insert(0, REPO)
-ctypes.windll.shcore.SetProcessDpiAwareness(1)
+if hasattr(ctypes, "windll"):  # Windows: real pixels
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
 import numpy as np
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -83,6 +84,7 @@ cm.VTS_ASSETS, cm.vts_assets = make_vts(tmp / "B_VTS", "Fox"), lambda: []
 cm.sd_push = lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not send to Stream Deck"))
 cm.sd_start, cm.sd_running, cm.sd_connected = (lambda: None), (lambda: False), (lambda: set())
 cm.SETTINGS = tmp / "b_settings.json"
+cm.SECRETS = cm.SETTINGS.with_suffix(".secrets")  # Linux: secrets in a temp file too
 cm.SETTINGS.write_text(json.dumps({"theme": "light", "sd_autosend": False, "close_to_taskbar": False}))
 cm.LINK_INBOX = tmp / "B_Incoming"
 cm.MUSIC_NOW = tmp / "Now playing.txt"

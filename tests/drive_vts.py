@@ -167,6 +167,8 @@ running[:] = [True]
 started.clear()
 before_model = mfile.read_bytes()
 os.chmod(mfile, stat.S_IREAD)  # the write can't happen (like no permission)
+if not cm.WINDOWS:  # Linux replaces a read-only file in a folder it may write: so the folder too
+    os.chmod(mfile.parent, stat.S_IREAD | stat.S_IEXEC)
 fresh = tmp / "fresh.png"
 fresh.write_bytes(b"fresh")  # a new background, so a hotkey has to be added
 app.button("Clear", page).invoke()
@@ -174,6 +176,7 @@ add_files(fresh)
 tick("Put a Stream Deck key").invoke()
 assert v["keys"].get() is False
 go()
+os.chmod(mfile.parent, stat.S_IRWXU) if not cm.WINDOWS else None
 os.chmod(mfile, stat.S_IREAD | stat.S_IWRITE)
 assert app.boxes and app.boxes[-1][0] == "showerror" and "unchanged" in app.boxes[-1][2], app.boxes[-1:]
 assert mfile.read_bytes() == before_model and started == [f"steam://rungameid/{cm.VTS_APPID}"], started
@@ -207,7 +210,7 @@ print("find missing ok")
 # the window's close button: unsent Stream Deck keys offered (No = thrown away); the tab's settings are kept
 app.yes.append(False)
 for f in app.tmp.rglob("*"):
-    os.chmod(f, stat.S_IREAD | stat.S_IWRITE)  # the read-only model's backup copy can be cleaned up
+    os.chmod(f, stat.S_IRWXU if f.is_dir() else stat.S_IREAD | stat.S_IWRITE)  # the read-only model's backup can go
 saved = app.close()
 subprocess.run = real_run
 assert any(q[1] == "Stream Deck changes not sent" for q in app.asked), app.asked

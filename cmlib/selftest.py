@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 from .core import MAIN, set_shared, shared
-from .core import FFMPEG_DIR, NO_WINDOW, SOURCES, TARGETS, download_ffmpeg, secret_keep, secret_read, settings_put
+from .core import FFMPEG_DIR, NO_WINDOW, SOURCES, TARGETS, WINDOWS, download_ffmpeg, secret_keep, secret_read, settings_put
 from .install import install, installed, shortcut_paths, uninstall
 from .mirror import (
     OUT_SUBDIR,
@@ -262,6 +262,11 @@ class FakeObs:
             threading.Thread(target=self._serve, args=(c,), daemon=True).start()
 
     def stop(self):
+        import socket
+        try:  # Linux: close alone leaves a waiting accept() - and so the port - open
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
         self.kick()
 
@@ -522,6 +527,37 @@ def selftest():
     t = np.arange(44100) / 44100
     loud, quiet = 0.8 * np.sin(2 * np.pi * 440 * t), 0.05 * np.sin(2 * np.pi * 660 * t)
     with tempfile.TemporaryDirectory() as d:
+        if not WINDOWS:
+            # Linux: a secret is kept in a file only this user can read (0600, its folder 0700); the settings hold its
+            # id. One sealed on Windows can't be read here (that PC links again). Start at sign-in: an autostart entry
+            import stat
+            from . import core, install as inst
+            was = {"SECRETS": getattr(core, "SECRETS", None), "AUTOSTART": getattr(inst, "AUTOSTART", None)}
+            store = Path(d) / "data" / "ChannelMirror" / "secrets.json"
+            store.parent.mkdir(parents=True)
+            os.chmod(store.parent, 0o755)  # the app's folder made earlier by something else: closed now
+            set_shared("SECRETS", store)
+            set_shared("AUTOSTART", Path(d) / "autostart" / "ChannelMirror.desktop")
+            try:
+                kept = secret_keep("pw-" + "x" * 40)
+                assert kept.startswith("file:") and "x" * 40 not in kept and secret_read(kept) == "pw-" + "x" * 40, kept
+                assert secret_keep("pw-" + "x" * 40) == kept and secret_keep("other") != kept  # saved again: no new one
+                assert stat.S_IMODE(store.stat().st_mode) == 0o600, oct(store.stat().st_mode)
+                assert stat.S_IMODE(store.parent.stat().st_mode) == 0o700, oct(store.parent.stat().st_mode)
+                assert secret_read("file:" + "0" * 32) is None and secret_read("dpapi:AAAAAAAA") is None
+                assert secret_read("ab" * 32) == "ab" * 32 and secret_read(secret_keep("")) == ""
+                assert inst.startup_get() is None
+                inst.startup_set(["/opt/my apps/ChannelMirror", "--minimized"])
+                entry = (Path(d) / "autostart" / "ChannelMirror.desktop").read_text()
+                assert "[Desktop Entry]" in entry and '\nExec="/opt/my apps/ChannelMirror" --minimized\n' in entry, entry
+                assert inst.startup_get() == '"/opt/my apps/ChannelMirror" --minimized'
+                inst.startup_set(None)
+                assert inst.startup_get() is None and not (Path(d) / "autostart" / "ChannelMirror.desktop").exists()
+            finally:
+                for name, value in was.items():
+                    if value is not None:
+                        set_shared(name, value)
+            print("linux: secrets in a 0600 file (0700 folder), start at sign-in through ~/.config/autostart")
         st, mono = Path(d) / "st.wav", Path(d) / "mono.wav"
         write_wav(st, [loud, quiet])
         write_wav(mono, [loud])
@@ -638,28 +674,35 @@ def selftest():
         sha = Path(d) / "ff.zip.sha256"
         sha.write_text(good + "  ff.zip\n")
         dest = Path(d) / "ffdl"
-        download_ffmpeg(lambda m: None, z.as_uri(), dest)
-        assert (dest / "ffmpeg.exe").read_text() == "A" and (dest / "ffprobe.exe").read_text() == "B"
-        assert (dest / "avcodec-62.dll").read_text() == "C" and not (dest / "ffplay.exe").exists()
-        assert not (Path(d) / "evil.dll").exists() and not list(dest.glob("*.part"))
-        rel = Path(d) / "release.json"
-        asset = lambda name, digest: {"name": name, "browser_download_url": z.as_uri(), "digest": "sha256:" + digest}
-        rel.write_text(json.dumps({"assets": [asset("ffmpeg-9.1-essentials_build.zip", "1" * 64),
-                                              asset("ffmpeg-9.1-full_build-shared.zip", good)]}))
-        download_ffmpeg(lambda m: None, dest=Path(d) / "ffdl2", release=rel.as_uri())
-        assert (Path(d) / "ffdl2" / "avcodec-62.dll").exists()
-        rel.write_text(json.dumps({"assets": [asset("ffmpeg-9.1-full_build-shared.zip", "0" * 64)]}))
-        try:
-            download_ffmpeg(lambda m: None, dest=Path(d) / "bad2", release=rel.as_uri())
-            raise AssertionError("a download not matching the release's sha256 was accepted")
-        except RuntimeError:
-            assert not (Path(d) / "bad2").exists()
-        sha.write_text("0" * 64)
-        try:
-            download_ffmpeg(lambda m: None, z.as_uri(), Path(d) / "bad")
-            raise AssertionError("damaged download was accepted")
-        except RuntimeError:
-            assert not (Path(d) / "bad").exists()
+        if WINDOWS:  # the Windows build
+            download_ffmpeg(lambda m: None, z.as_uri(), dest)
+            assert (dest / "ffmpeg.exe").read_text() == "A" and (dest / "ffprobe.exe").read_text() == "B"
+            assert (dest / "avcodec-62.dll").read_text() == "C" and not (dest / "ffplay.exe").exists()
+            assert not (Path(d) / "evil.dll").exists() and not list(dest.glob("*.part"))
+            rel = Path(d) / "release.json"
+            asset = lambda name, digest: {"name": name, "browser_download_url": z.as_uri(), "digest": "sha256:" + digest}
+            rel.write_text(json.dumps({"assets": [asset("ffmpeg-9.1-essentials_build.zip", "1" * 64),
+                                                  asset("ffmpeg-9.1-full_build-shared.zip", good)]}))
+            download_ffmpeg(lambda m: None, dest=Path(d) / "ffdl2", release=rel.as_uri())
+            assert (Path(d) / "ffdl2" / "avcodec-62.dll").exists()
+            rel.write_text(json.dumps({"assets": [asset("ffmpeg-9.1-full_build-shared.zip", "0" * 64)]}))
+            try:
+                download_ffmpeg(lambda m: None, dest=Path(d) / "bad2", release=rel.as_uri())
+                raise AssertionError("a download not matching the release's sha256 was accepted")
+            except RuntimeError:
+                assert not (Path(d) / "bad2").exists()
+            sha.write_text("0" * 64)
+            try:
+                download_ffmpeg(lambda m: None, z.as_uri(), Path(d) / "bad")
+                raise AssertionError("damaged download was accepted")
+            except RuntimeError:
+                assert not (Path(d) / "bad").exists()
+        else:
+            try:  # Linux: ffmpeg comes from the system; the download (the Windows build) says so
+                download_ffmpeg(lambda m: None, z.as_uri(), dest)
+                raise AssertionError("downloaded the Windows ffmpeg on Linux")
+            except RuntimeError as e:
+                assert "apt install ffmpeg" in str(e) and not dest.exists(), e
 
         # Stream Deck: key parsing, mapping, profile package, device discovery
         assert sd_key("2,3", 5, 3) == (1, 2) and sd_key(" ", 5, 3) is None
@@ -1539,9 +1582,10 @@ def selftest():
             assert len(peer_rows(None, None, {"g": [{"name": f"n{i}"} for i in range(9000)]})) <= 2000
         recorded()
         # links: channelmirror:// links (files / web addresses for a destination), and sending between devices
-        lk = link_make("vts", [Path("C:/bg/a b.png")], ["https://x.example/s.mp3"])
+        here = Path("C:/bg/a b.png" if WINDOWS else "/bg/a b.png")  # a file on this PC
+        lk = link_make("vts", [here], ["https://x.example/s.mp3"])
         assert lk.startswith("channelmirror://open?") and link_parse(lk) == {
-            "to": "vts", "files": [Path("C:/bg/a b.png")], "urls": ["https://x.example/s.mp3"]}
+            "to": "vts", "files": [here], "urls": ["https://x.example/s.mp3"]}
         for bad in ("http://open?to=vts", "channelmirror://open?to=nope&file=C:/a.png",
                     "channelmirror://open?to=vts&file=relative.png", "channelmirror://open?to=vts&url=file:///C:/a"):
             try:
@@ -1576,17 +1620,30 @@ def selftest():
         assert len(link_safe_folder("x" * 500)) <= 60 and not link_safe_folder("y" * 59 + " z").endswith(" ")
         assert link_args(["channelmirror://open?to=vts&file=C:/a.png", "--uninstall", "--quiet", "x.mp3"]) == \
             "channelmirror://open?to=vts&file=C:/a.png" and link_args(["--install"]) is None
-        test_key = r"Software\Classes\channelmirror-selftest"
-        link_register(Path("C:/apps/ChannelMirror.exe"), test_key)
-        assert link_registered(test_key) == '"C:\\apps\\ChannelMirror.exe" "%1"'
-        link_unregister(test_key)
-        assert link_registered(test_key) is None
+        if WINDOWS:  # the registry
+            test_key = r"Software\Classes\channelmirror-selftest"
+            link_register(Path("C:/apps/ChannelMirror.exe"), test_key)
+            assert link_registered(test_key) == '"C:\\apps\\ChannelMirror.exe" "%1"'
+            link_unregister(test_key)
+            assert link_registered(test_key) is None
+        else:
+            assert link_registered() is None  # Linux: no channelmirror:// links (said when set up is pressed)
+            try:
+                link_register(Path("/opt/ChannelMirror"))
+                raise AssertionError("registered links on Linux")
+            except OSError as e:
+                assert "Linux" in str(e), e
         # a real send / receive on this PC: right code in, wrong code / file type / path trick out
         batches = []
         srv = LinkServer(0, "123456", Path(d) / "inbox", batches.append, host="127.0.0.1")
         try:
             pair = f"http://127.0.0.1:{srv.port}/?code=123456"
             assert link_send(pair, [mono, st], "vts", "Laptop") == 2
+            import time
+            for _ in range(250):  # the server answers first, then hands the batch on: a moment for that
+                if batches:
+                    break
+                time.sleep(0.02)
             assert len(batches) == 1 and batches[0]["target"] == "vts" and batches[0]["from"] == "Laptop"
             assert sorted(f.name for f in batches[0]["files"]) == ["mono.wav", "st.wav"]
             assert batches[0]["files"][0].read_bytes() in (mono.read_bytes(), st.read_bytes())
@@ -1633,10 +1690,11 @@ def selftest():
         assert not link_handover("channelmirror://open?to=vts", hp)  # nobody listening: the new copy opens itself
         # secrets kept in the settings (pair secrets, the OBS password): sealed with Windows DPAPI for this user only;
         # an old plain value still reads (and is sealed on the next save); one that can't be read is None, not junk
-        sealed = secret_keep("pw-" + "x" * 40)
-        assert sealed.startswith("dpapi:") and "x" * 40 not in sealed and secret_read(sealed) == "pw-" + "x" * 40
-        assert secret_keep("pw") != secret_keep("pw") and secret_read(secret_keep("")) == ""
-        assert secret_read("dpapi:" + sealed[6:-8] + "AAAAAAAA") is None and secret_read("dpapi:!!") is None
+        if WINDOWS:  # DPAPI (Linux: the secrets file, at the top)
+            sealed = secret_keep("pw-" + "x" * 40)
+            assert sealed.startswith("dpapi:") and "x" * 40 not in sealed and secret_read(sealed) == "pw-" + "x" * 40
+            assert secret_keep("pw") != secret_keep("pw") and secret_read(secret_keep("")) == ""
+            assert secret_read("dpapi:" + sealed[6:-8] + "AAAAAAAA") is None and secret_read("dpapi:!!") is None
         assert secret_read("ab" * 32) == "ab" * 32 and secret_read("") == "" and secret_read(None) == ""
         real_settings = shared("SETTINGS")
         set_shared("SETTINGS", Path(d) / "settings.json")
@@ -2316,9 +2374,14 @@ def selftest():
             except ValueError:
                 pass
         cmd = rec_command((-3740, 445, 640, 360), 30, Path("C:/out/a.mp4"), mouse=False)
-        assert cmd[cmd.index("-offset_x") + 1] == "-3740" and cmd[cmd.index("-video_size") + 1] == "640x360"
-        assert cmd[cmd.index("-draw_mouse") + 1] == "0" and cmd[-1] == str(Path("C:/out/a.mp4"))
-        assert "gdigrab" in cmd and "-framerate" in cmd and cmd[cmd.index("-c:v") + 1] in ("libx264", "mpeg4")
+        if WINDOWS:  # gdigrab (Linux: X11)
+            assert cmd[cmd.index("-offset_x") + 1] == "-3740" and cmd[cmd.index("-video_size") + 1] == "640x360"
+            assert cmd[cmd.index("-draw_mouse") + 1] == "0" and cmd[-1] == str(Path("C:/out/a.mp4"))
+            assert "gdigrab" in cmd and "-framerate" in cmd and cmd[cmd.index("-c:v") + 1] in ("libx264", "mpeg4")
+        else:
+            assert "x11grab" in cmd and cmd[cmd.index("-i") + 1].endswith("+-3740,445"), cmd
+            assert cmd[cmd.index("-video_size") + 1] == "640x360" and cmd[cmd.index("-draw_mouse") + 1] == "0"
+            assert cmd[cmd.index("-c:v") + 1] in ("libx264", "mpeg4")
         assert cmd[cmd.index("-g") + 1] == "60" and "frag_keyframe" in cmd[cmd.index("-movflags") + 1]
         # a crash / kill loses at most half a second: a piece of file every 0.5 s, and no frames held back by x264
         assert cmd[cmd.index("-frag_duration") + 1] == "500000"
@@ -2393,69 +2456,70 @@ def selftest():
         sd_set_sound(sd_sounds(rnd), output=SD_DEFAULT_OUT)  # "default" in the dropdown = blank in the profile
         assert {s["Settings"]["outputType"] for s in sd_sounds(rnd)} == {""} and sd_out(" x ") == "x"
 
-        # self-install: copy, shortcuts, Windows uninstall entry, then a clean uninstall (temp dirs + a test key)
-        import winreg
-        app, key = Path(d) / "app", r"Software\ChannelMirrorSelftest"
-        fake_exe = Path(d) / "ChannelMirror-download.exe"
-        shutil.copy2(sys.executable, fake_exe)  # any real exe (a shortcut needs a valid icon source)
-        # (shortcuts in temp only: the real Start menu / Send to folders are only named, never written)
-        assert shortcut_paths()["sendto_peer"].name == "Mirradeck (linked computers).lnk"
-        assert shortcut_paths()["sendto_peer"].parent == shortcut_paths()["sendto"].parent
-        # only what people see is called Mirradeck: what updates, linked PCs, phones, OBS scenes and VTube Studio know
-        # the app by stays as it was
-        from . import install as inst, link as lnks, remote as rem, vts as vtube
-        assert (inst.APP_DIR.name, inst.UNINSTALL_KEY.rsplit("\\", 1)[1], lnks.LINK_SCHEME, OUT_SUBDIR,
-                rem.APK_NAME, vtube.VTS_PLUGIN["pluginName"]) == ("ChannelMirror", "ChannelMirror", "channelmirror", "Channel Mirror output",
-                                              "ChannelMirror-Remote.apk", "Channel Mirror")
-        links = {"start": Path(d) / "lnk" / "Mirradeck.lnk",
-                 "sendto_peer": Path(d) / "lnk" / "Mirradeck (linked computers).lnk"}
-        olds = [Path(d) / "lnk" / n for n in ("Channel Mirror.lnk", "Channel Mirror (linked computers).lnk")]
-        app.mkdir()
-        shutil.copy2(fake_exe, app / "ChannelMirror.exe")  # the older version, with its shortcuts
-        for f in olds:
-            inst.make_shortcut(f, app / "ChannelMirror.exe")
-        exe = install(fake_exe, app, links, key)
-        assert not any(f.exists() for f in olds)  # an update leaves one shortcut, under the new name
-        assert exe == app / "ChannelMirror.exe" and exe.read_bytes() == fake_exe.read_bytes()
-        assert links["start"].stat().st_size > 0 and installed(key) == exe
-        lnk_args = lambda p: subprocess.run(  # what a shortcut runs with (read back through Windows itself)
-            ["powershell", "-NoProfile", "-Command", f"(New-Object -ComObject WScript.Shell).CreateShortcut('{p}')"
-             ".Arguments"], capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW).stdout.strip()
-        assert lnk_args(links["sendto_peer"]) == "--to-linked" and lnk_args(links["start"]) == ""
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
-            assert winreg.QueryValueEx(k, "UninstallString")[0] == f'"{exe}" --uninstall'
-            assert winreg.QueryValueEx(k, "DisplayName")[0] == "Mirradeck"
-        inst.make_shortcut(olds[0], sys.executable)  # the user's own, of that name (README: running from source): kept
-        inst.make_shortcut(olds[1], exe)
-        install(fake_exe, app, links, key)
-        assert [f.exists() for f in olds] == [True, False]
-        inst.make_shortcut(olds[1], exe)
-        install(fake_exe, app, {}, key)  # again = update, no error
-        uninstall(app, links, key)
-        assert not app.exists() and not links["start"].exists() and installed(key) is None
-        assert [f.exists() for f in olds] == [True, False]
-        assert not links["sendto_peer"].exists()  # uninstall takes the linked-computers Send to away too
-        dd = Path(d) / "appdata"  # "also delete my data": everything but the Mirradeck Remote release key
-        for f in ("ffmpeg/ffmpeg.exe", "whisper/m.bin", "android/release.p12", "link.token"):
-            (dd / f).parent.mkdir(parents=True, exist_ok=True)
-            (dd / f).write_text("x")
-        real_settings = shared("SETTINGS")
-        set_shared("SETTINGS", Path(d) / "uninstall-settings.json")
-        shared("SETTINGS").write_text("{}")
-        real_paths = shared("shortcut_paths")
-        mine = Path(d) / "lnk" / "the real one.lnk"
-        mine.write_text("x")
-        set_shared("shortcut_paths", lambda: {"start": mine})  # (never this PC's own, whatever uninstall does)
-        try:
-            uninstall(app, {}, key, data=True, data_dir=dd)
-            assert not shared("SETTINGS").exists()
-            assert mine.exists()  # no shortcuts given: none removed, least of all the installed program's
-            uninstall(app, None, key, data_dir=dd)
-            assert not mine.exists()  # not given = the installed program's
-        finally:
-            set_shared("SETTINGS", real_settings)
-            set_shared("shortcut_paths", real_paths)
-        assert sorted(p.name for p in dd.iterdir()) == ["android"] and (dd / "android" / "release.p12").exists()
+        if WINDOWS:  # nothing is installed on Linux: it runs where it is
+            # self-install: copy, shortcuts, Windows uninstall entry, then a clean uninstall (temp dirs + a test key)
+            import winreg
+            app, key = Path(d) / "app", r"Software\ChannelMirrorSelftest"
+            fake_exe = Path(d) / "ChannelMirror-download.exe"
+            shutil.copy2(sys.executable, fake_exe)  # any real exe (a shortcut needs a valid icon source)
+            # (shortcuts in temp only: the real Start menu / Send to folders are only named, never written)
+            assert shortcut_paths()["sendto_peer"].name == "Mirradeck (linked computers).lnk"
+            assert shortcut_paths()["sendto_peer"].parent == shortcut_paths()["sendto"].parent
+            # only what people see is called Mirradeck: what updates, linked PCs, phones, OBS scenes and VTube Studio know
+            # the app by stays as it was
+            from . import install as inst, link as lnks, remote as rem, vts as vtube
+            assert (inst.APP_DIR.name, inst.UNINSTALL_KEY.rsplit("\\", 1)[1], lnks.LINK_SCHEME, OUT_SUBDIR,
+                    rem.APK_NAME, vtube.VTS_PLUGIN["pluginName"]) == ("ChannelMirror", "ChannelMirror", "channelmirror", "Channel Mirror output",
+                                                  "ChannelMirror-Remote.apk", "Channel Mirror")
+            links = {"start": Path(d) / "lnk" / "Mirradeck.lnk",
+                     "sendto_peer": Path(d) / "lnk" / "Mirradeck (linked computers).lnk"}
+            olds = [Path(d) / "lnk" / n for n in ("Channel Mirror.lnk", "Channel Mirror (linked computers).lnk")]
+            app.mkdir()
+            shutil.copy2(fake_exe, app / "ChannelMirror.exe")  # the older version, with its shortcuts
+            for f in olds:
+                inst.make_shortcut(f, app / "ChannelMirror.exe")
+            exe = install(fake_exe, app, links, key)
+            assert not any(f.exists() for f in olds)  # an update leaves one shortcut, under the new name
+            assert exe == app / "ChannelMirror.exe" and exe.read_bytes() == fake_exe.read_bytes()
+            assert links["start"].stat().st_size > 0 and installed(key) == exe
+            lnk_args = lambda p: subprocess.run(  # what a shortcut runs with (read back through Windows itself)
+                ["powershell", "-NoProfile", "-Command", f"(New-Object -ComObject WScript.Shell).CreateShortcut('{p}')"
+                 ".Arguments"], capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW).stdout.strip()
+            assert lnk_args(links["sendto_peer"]) == "--to-linked" and lnk_args(links["start"]) == ""
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                assert winreg.QueryValueEx(k, "UninstallString")[0] == f'"{exe}" --uninstall'
+                assert winreg.QueryValueEx(k, "DisplayName")[0] == "Mirradeck"
+            inst.make_shortcut(olds[0], sys.executable)  # the user's own, of that name (README: running from source): kept
+            inst.make_shortcut(olds[1], exe)
+            install(fake_exe, app, links, key)
+            assert [f.exists() for f in olds] == [True, False]
+            inst.make_shortcut(olds[1], exe)
+            install(fake_exe, app, {}, key)  # again = update, no error
+            uninstall(app, links, key)
+            assert not app.exists() and not links["start"].exists() and installed(key) is None
+            assert [f.exists() for f in olds] == [True, False]
+            assert not links["sendto_peer"].exists()  # uninstall takes the linked-computers Send to away too
+            dd = Path(d) / "appdata"  # "also delete my data": everything but the Mirradeck Remote release key
+            for f in ("ffmpeg/ffmpeg.exe", "whisper/m.bin", "android/release.p12", "link.token"):
+                (dd / f).parent.mkdir(parents=True, exist_ok=True)
+                (dd / f).write_text("x")
+            real_settings = shared("SETTINGS")
+            set_shared("SETTINGS", Path(d) / "uninstall-settings.json")
+            shared("SETTINGS").write_text("{}")
+            real_paths = shared("shortcut_paths")
+            mine = Path(d) / "lnk" / "the real one.lnk"
+            mine.write_text("x")
+            set_shared("shortcut_paths", lambda: {"start": mine})  # (never this PC's own, whatever uninstall does)
+            try:
+                uninstall(app, {}, key, data=True, data_dir=dd)
+                assert not shared("SETTINGS").exists()
+                assert mine.exists()  # no shortcuts given: none removed, least of all the installed program's
+                uninstall(app, None, key, data_dir=dd)
+                assert not mine.exists()  # not given = the installed program's
+            finally:
+                set_shared("SETTINGS", real_settings)
+                set_shared("shortcut_paths", real_paths)
+            assert sorted(p.name for p in dd.iterdir()) == ["android"] and (dd / "android" / "release.p12").exists()
         bk = sd_save({pages[0]: {"Controllers": []}}, [new_dir], root, Path(d) / "bk")
         assert json.loads(pages[0].read_text()) == {"Controllers": []}
         with zipfile.ZipFile(bk) as zf:  # the backup holds the page as it was before the write
@@ -2481,14 +2545,15 @@ def selftest():
                                      r"\/evil/s/a.mp3" "\r\n" r"/\evil\s\b.mp3" "\r\n" r"\\?\C:\c.mp3" "\r\n"
                                      .encode("cp1252"))  # an old ANSI playlist from another player
         assert m3u_read(mu / "old.m3u") == [(mu / "sub" / "a song.wav", "Café Song"), (Path("C:/none/b.mp3"), ""),
-                                            (Path("C:/none/c d.mp3"), "")], m3u_read(mu / "old.m3u")
-        assert music_local(r"C:\a\b.mp3") and music_local("D:/b.mp3") and not music_local("b.mp3")
-        for bad in (r"\\srv\s\a.mp3", "//srv/s/a.mp3", r"\/srv/s/a.mp3", r"/\srv\a.mp3", r"\\?\C:\a.mp3",
-                    r"\\.\C:\a.mp3", "D:a.mp3"):
+                                            (Path("C:/none/c d.mp3"), "")][:3 if WINDOWS else 1], m3u_read(mu / "old.m3u")
+        assert (music_local(r"C:\a\b.mp3") and music_local("D:/b.mp3") if WINDOWS else  # Linux: / paths only
+                music_local("/home/a/b.mp3") and not music_local(r"C:\a\b.mp3")) and not music_local("b.mp3")
+        for bad in (r"\\srv\s\a.mp3", "//srv/s/a.mp3", r"\/srv/s/a.mp3", *[r"/\srv\a.mp3"][:WINDOWS], r"\\?\C:\a.mp3",
+                    r"\\.\C:\a.mp3", "D:a.mp3"):  # (on Linux /\srv\a.mp3 is a file in /, nothing to log on to)
             assert not music_local(bad), bad  # network shares (Windows would hand them the user's logon), devices
         assert music_add([], [(r"\\srv\s\a.mp3", "")]) == 0
         songs = []
-        assert music_add(songs, [(s1, ""), (s2, "Two"), (Path(str(s1).upper()), "")]) == 2  # the same file once
+        assert music_add(songs, [(s1, ""), (s2, "Two"), (Path(str(s1).upper()) if WINDOWS else s1, "")]) == 2  # once
         assert songs == [{"path": str(s1), "title": ""}, {"path": str(s2), "title": "Two"}]
         assert music_title(songs[0]) == "A Song" and music_title(songs[1]) == "Two"
         assert music_next([0, 1, 2], None) == 0 and music_next([0, 1, 2], 0) == 1 and music_next([0, 1, 2], 2) is None
@@ -3077,7 +3142,8 @@ def transcribe_selftest(d):
         assert int(re.search(rb"/Length (\d+)", o).group(1)) == len(raw_)
         return zlib.decompress(raw_)
     fonts = {n: o for n, o in objs.items() if b"/Subtype /Type0" in o}
-    assert len(fonts) >= 3, len(fonts)  # Arial, plus the CJK and Korean fonts for what Arial doesn't have
+    assert len(fonts) >= (3 if WINDOWS else 1), len(fonts)  # Arial, plus the CJK and Korean fonts for what Arial
+    # doesn't have (Linux: what this PC has - DejaVu at least)
     maps = {}
     for n, o in fonts.items():
         assert b"/Encoding /Identity-H" in o
@@ -3102,10 +3168,11 @@ def transcribe_selftest(d):
     assert len(pages) > 3 and pages[0].startswith("Transcript: Ünï 中文"), pages[0][:80]
     assert all(f"Page {i} of {len(pages)}" in p for i, p in enumerate(pages, 1))
     whole = "".join(pages)
-    assert "[00:00:01]\nPlain line" in whole and "Ünïcødé 中文 תירבע 🙂" in whole  # Hebrew in drawing order
+    # Hebrew in drawing order; the emoji: Ubuntu has no TrueType-outline font with it (an empty box, "no character")
+    assert "[00:00:01]\nPlain line" in whole and "Ünïcødé 中文 תירבע " + ("🙂" if WINDOWS else "￿") in whole
     assert '</w:t></w:r><w:r><w:t>evil & <b> "q" ok' in whole, whole[:400]  # (spaces run together when wrapped)
     for i in (0, 77, 149):
-        assert f"Line {i}: Ελληνικά Русский 中文 日本語 한국어" in whole, i
+        assert f"Line {i}: Ελληνικά Русский 中文 日本語 {'한국어' if WINDOWS else ''}" in whole, i  # Linux: Korean if fonts-nanum
 
     # one file's documents: named "<name> transcript", nothing over the video's own .srt, no temp files left
     src = d / "My talk.mp4"
@@ -3290,6 +3357,11 @@ class FakeVts:
         threading.Thread(target=self._accept, daemon=True).start()
 
     def stop(self):
+        import socket
+        try:  # Linux: close alone leaves a waiting accept() - and so the port - open
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
 
     def _accept(self):

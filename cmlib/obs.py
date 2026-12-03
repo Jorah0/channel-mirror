@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-from .core import VIDEO_EXT
+from .core import VIDEO_EXT, WINDOWS
 from .link import link_private
 
 
@@ -464,7 +464,8 @@ def obs_put_files(client, files, spec):
     return f"{len(names)} new source(s) in '{spec['scene']}': {', '.join(names[:5])}"
 
 
-OBS_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "obs-studio"  # OBS's own settings (only ever read)
+OBS_DIR = (Path(os.environ.get("APPDATA") or Path.home()) if WINDOWS else  # OBS's own settings (only ever read)
+           Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")) / "obs-studio"
 
 
 def videos_dir():

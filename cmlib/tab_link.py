@@ -3,7 +3,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from .core import secret_keep, secret_read, settings_put
+from .core import WINDOWS, secret_keep, secret_read, secret_sealed, settings_put
 from .deck import sd_hear
 from .install import installed
 from .link import (
@@ -66,6 +66,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     other tabs use to work with linked computers."""
     import queue
     import secrets
+    import socket
     import threading
     import time
     import tkinter as tk
@@ -79,7 +80,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
     for p in lc["peers"]:
         s_ = secret_read(p.get("secret"))  # one this Windows user can't read: shown as needing to be linked again
         peers.append(dict(p, secret=s_) if s_ else dict(p, secret="", since=0, kept=p))
-    old_plain = any(p.get("secret") and not str(p["secret"]).startswith("dpapi:") for p in lc["peers"])
+    old_plain = any(p.get("secret") and not secret_sealed(p["secret"]) for p in lc["peers"])
     events = queue.Queue()  # from the server threads to this one
     # what each linked computer put on keys here unasked since the start: {id: (sounds, bytes, when last)}; hearing: those
     # whose sounds are being listened to before they're added
@@ -89,7 +90,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
          "pair": tk.StringVar(), "make_to": tk.StringVar(value=LINK_TARGETS["import"]),
          "made": tk.StringVar(), "open": tk.StringVar(),
          "dest": tk.StringVar(value=lc.get("dest", "")), "send_to": tk.StringVar(value=LINK_TARGETS["import"]),
-         "device": tk.StringVar(value=lc.get("device") or os.environ.get("COMPUTERNAME", "My PC")),
+         "device": tk.StringVar(value=lc.get("device") or os.environ.get("COMPUTERNAME") or socket.gethostname() or "My PC"),
          "link_to": tk.StringVar()}
     names = {lab: k for k, lab in LINK_TARGETS.items()}
     make_files, send_files = [], []
@@ -118,6 +119,8 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
                      "Links aren't set up on this PC yet.")
 
     def set_up():
+        if not WINDOWS:
+            return status.config(text="channelmirror:// links aren't available on Linux.")
         exe = installed() or (Path(sys.executable) if getattr(sys, "frozen", False) else None)
         if exe is None:
             return status.config(text="Links need the app installed (or run from ChannelMirror.exe).")
@@ -549,7 +552,7 @@ def link_tab(page, cfg, deliver, provide=None, home=None):
         kind_v, q_v = tk.StringVar(value=PEER_KINDS[0]), tk.StringVar()
         ttk.Combobox(ir, textvariable=kind_v, values=PEER_KINDS, state="readonly", width=13).pack(side="left")
         ttk.Label(ir, text="Search").pack(side="left", padx=(8, 4))
-        ttk.Entry(ir, textvariable=q_v, width=12).pack(side="left", fill="x", expand=True)
+        ttk.Entry(ir, textvariable=q_v, width=6).pack(side="left", fill="x", expand=True)  # grows; small = Open stays on screen
         ttk.Button(ir, text="Look again", style="Tool.TButton", command=lambda: look(True)).pack(side="left", padx=(6, 0))
         ttk.Button(ir, text="Open", style="Tool.TButton", command=lambda: open_row()).pack(side="left", padx=(6, 0))
         itv = ttk.Treeview(inf, columns=("g", "n", "d"), show="headings", height=5, selectmode="browse")

@@ -491,7 +491,10 @@ class LinkServer:
         import hmac
         while True:
             try:
-                data, (ip, p) = self.udp.recvfrom(512)
+                data, addr = self.udp.recvfrom(512)
+                if addr is None:  # Linux: closed under it (stop) - handled as below
+                    raise OSError("closed")
+                ip, p = addr
             except OSError:  # Windows: an asker gone (reset), a packet too big (10040)... - keep answering
                 if self.udp.fileno() == -1:  # closed: the server stopped
                     return
@@ -530,6 +533,10 @@ class LinkServer:
         self.httpd.shutdown()
         self.httpd.server_close()
         if self.udp:
+            try:  # Linux: close alone doesn't wake the thread waiting in recvfrom
+                self.udp.shutdown(2)  # SHUT_RDWR
+            except OSError:
+                pass
             self.udp.close()
         shutil.rmtree(self.inbox, ignore_errors=True)
 
