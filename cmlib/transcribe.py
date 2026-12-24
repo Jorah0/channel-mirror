@@ -8,6 +8,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
+from .ai_turn import AiTurn
 from .core import FFMPEG_DIR, NO_WINDOW
 from .mirror import probe
 
@@ -35,6 +36,15 @@ WHISPER_MODELS = {
     "large-v3-turbo": (1624555275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"),
 }
 WHISPER_DEFAULT = "small"
+
+
+def whisper_wire(env):
+    """The model Mirradeck was started with from Denwright, or None when there's none in the list by that name."""
+    name = env.get("CM_WHISPER_MODEL")
+    return name if name in WHISPER_MODELS else None
+
+
+WHISPER_WIRE = whisper_wire(os.environ)  # for this run only: never in the settings
 
 
 # Silero voice detection (optional): long silences are skipped instead of transcribed
@@ -218,7 +228,9 @@ def transcribe(src, model, lang="auto", gpu=True, vad=None, progress=None, cance
     audio), RuntimeError (ffmpeg said why). info (a dict) gets "gpu": whether the graphics card did it."""
     import tempfile
     total = media_seconds(src)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, AiTurn(cancel.is_set if cancel else lambda: False):
+        if cancel is not None and cancel.is_set():  # while it waited
+            raise Cancelled()
         dest = Path(tmp) / "lines.json"
         for use_gpu in ([True, False] if gpu else [False]):
             dest.unlink(missing_ok=True)

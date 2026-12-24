@@ -11,6 +11,7 @@ from .obs import (
     OBS_HOST,
     OBS_MEDIA_KINDS,
     OBS_PORT,
+    OBS_WIRE,
     ObsClient,
     ObsRate,
     obs_check,
@@ -49,8 +50,8 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
     import threading
     import time
     feed, rate, remote_lock, cache = SoundFeed(), ObsRate(), threading.Lock(), {}
-    st = {"client": None, "box": None, "peer": None, "state": {}, "srv": None, "asking": False, "again": False,
-          "n": 0}
+    st = {"client": None, "wired": False, "box": None, "peer": None, "state": {}, "srv": None, "asking": False, "again": False,
+          "n": 0}  # wired: the client is the quick wire's (not the fields', not kept in the settings)
     pw = secret_read(oc.get("password"))  # sealed for this Windows user; None: it can't be read here (typed again)
 
     def kept(text):
@@ -315,26 +316,32 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
             say(f"Asking {peer['name']} for its OBS...")
         refresh()
 
-    def connect():
+    def gone():
+        st["client"] = None
+        if not st["wired"]:
+            oc["connect"] = False
+
+    def connect(wire=None):
         if st["client"]:
             st["client"].close()
-            st["client"], oc["connect"] = None, False
+            gone()
             conn_b.config(text="Connect")
             v["conn"].set("Disconnected.")
             return None if st["peer"] else show({})
         try:
-            port = int(v["port"].get())
+            port = wire[0] if wire else int(v["port"].get())
             if not 0 < port < 65536:
                 raise ValueError
         except ValueError:
             return say("The port is a number from 1 to 65535 (OBS's default is 4455).")
-        holder = []
-        st["client"] = ObsClient(OBS_HOST, port, v["password"].get(),
+        holder, st["wired"] = [], bool(wire)
+        st["client"] = ObsClient(OBS_HOST, port, wire[1] if wire else v["password"].get(),
                                  on_event=lambda t, d: events.put(("event", holder, t)),
                                  on_status=lambda on, text: events.put(("status", holder, on, text)))
         holder.append(st["client"])
         st["box"] = holder
-        oc.update(port=port, password=kept(v["password"].get()), connect=True)
+        if not wire:
+            oc.update(port=port, password=kept(v["password"].get()), connect=True)
         conn_b.config(text="Disconnect")
         v["conn"].set(f"Connecting to OBS on port {port}...")
 
@@ -342,12 +349,13 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
         c = holder[0] if holder else None
         if c is None or c is not st["client"]:
             return  # an old connection's last word
+        text = f"Denwright's quick wire: {text}" if st["wired"] else text
         v["conn"].set(text)
         if on:
             if not st["peer"]:
                 refresh()
         elif c.error and not c.error.endswith("trying again..."):  # wrong password: it stopped trying
-            st["client"], oc["connect"] = None, False
+            gone()
             conn_b.config(text="Connect")
             say(text)
         if not on and not st["peer"]:
@@ -657,7 +665,9 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
             oc["feed_port"] = int(v["feed_port"].get())
         except ValueError:
             pass
-        oc.update(password=kept(v["password"].get()), connect=bool(st["client"]), feed_share=bool(st["srv"]))
+        oc.update(password=kept(v["password"].get()), feed_share=bool(st["srv"]))
+        if not OBS_WIRE:  # (wired, it stays what the user last had: connect() and gone() keep it)
+            oc["connect"] = bool(st["client"])
 
     def stop():
         save()
@@ -669,8 +679,8 @@ def obs_tab(page, cfg, hub, music, sounds, deck=None, made=None, own=lambda: [])
     bar = ui_linked_bar(page, hub, extra=(("Control its OBS", control),))
     tick()
     page.after(200, scan)
-    if oc.get("connect"):  # connected when the app closed: again by itself
-        page.after(1500, connect)
+    if OBS_WIRE or oc.get("connect"):  # wired, or connected when the app closed: by itself
+        page.after(1500, lambda: st["client"] or connect(OBS_WIRE))  # (Connect pressed meanwhile: that one stays)
     if oc.get("feed_share"):
         page.after(1300, lambda: share_feed(auto=True))
     return {"remote": remote, "phone": phone, "receive": receive, "stop": stop, "save": save, "vars": v, "state": st, "feed": feed,

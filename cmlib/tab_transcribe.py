@@ -12,6 +12,7 @@ from .transcribe import (
     WHISPER_LANGS,
     WHISPER_MODELS,
     WHISPER_URL,
+    WHISPER_WIRE,
     Cancelled,
     model_download,
     model_file,
@@ -35,13 +36,14 @@ def transcribe_tab(page, cfg):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     tc = cfg.setdefault("transcribe", {})
-    v = {"model": tk.StringVar(value=tc.get("model") if tc.get("model") in WHISPER_MODELS else WHISPER_DEFAULT),
+    own = tc.get("model") if tc.get("model") in WHISPER_MODELS else WHISPER_DEFAULT
+    v = {"model": tk.StringVar(value=WHISPER_WIRE or own),
          "lang": tk.StringVar(value=tc.get("lang") if tc.get("lang") in WHISPER_LANGS else "Auto-detect"),
          "gpu": tk.BooleanVar(value=tc.get("gpu", True)), "vad": tk.BooleanVar(value=tc.get("vad", False)),
          "folder": tk.StringVar(value=tc.get("folder", "")),
          **{k: tk.BooleanVar(value=k in tc.get("formats", ["docx", "pdf", "srt", "txt"])) for k in DOC_FORMATS}}
     items = []  # {"path", "iid", "out": {format: path}}
-    st = {"busy": False, "cancel": None, "engine": None}
+    st = {"busy": False, "cancel": None, "engine": None, "wired": bool(WHISPER_WIRE)}  # wired: until one is picked here
     q = queue.Queue()
 
     body = ttk.Frame(page, padding=14)
@@ -163,14 +165,19 @@ def transcribe_tab(page, cfg):
         name = v["model"].get()
         size = WHISPER_MODELS[name][0] / 1e6
         model_l.config(text=f"{size:,.0f} MB" + (", English only" if name.endswith(".en") else "")
-                       + (", downloaded" if model_ready(name) else ", downloaded the first time it's used"))
+                       + (", downloaded" if model_ready(name) else ", downloaded the first time it's used")
+                       + (", chosen in Denwright" if st["wired"] else ""))
 
     def save(*_):
-        tc.update({k: x.get() for k, x in v.items() if k not in DOC_FORMATS},
+        tc.update({k: x.get() for k, x in v.items() if k not in DOC_FORMATS and not (k == "model" and st["wired"])},
                   formats=[k for k in DOC_FORMATS if v[k].get()])
-    for x in v.values():
-        x.trace_add("write", save)
-    v["model"].trace_add("write", show_model)
+
+    def picked(*_):
+        st["wired"] = False
+        save()
+        show_model()
+    for k, x in v.items():
+        x.trace_add("write", picked if k == "model" else save)
     show_model()
     show_status()
 

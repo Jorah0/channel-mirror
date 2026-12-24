@@ -216,6 +216,7 @@ from .obs import (
     obs_put_files,
     obs_serve,
     obs_state,
+    obs_wire,
     ws_frame,
     ws_read,
 )
@@ -2692,6 +2693,16 @@ def obs_selftest(d, write_wav, t):
     assert obs_auth("supersecretpassword", "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=",
                     "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=") == "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4="
 
+    # Denwright's quick wire: a port from 1024 to 65535 or nothing; the password is taken out of the environment either way
+    for text, want in (("1024", 1024), ("4455", 4455), ("65535", 65535), ("1023", 0), ("65536", 0), ("0", 0), ("-4455", 0),
+                       ("", 0), (" 4455", 0), ("4455 ", 0), ("4455\n", 0), ("+4455", 0), ("4_455", 0), ("44.55", 0),
+                       ("0x1167", 0), ("\u0664\u0664\u0665\u0665", 0), ("9" * 5000, 0), ("127.0.0.1:4455", 0)):
+        env = {"CM_OBS_PORT": text, "CM_OBS_PASSWORD": "pw", "PATH": "p"}
+        assert obs_wire(env) == ((want, "pw") if want else None) and env == {"PATH": "p"}, text
+    assert obs_wire({"CM_OBS_PORT": "4455"}) == (4455, "") and obs_wire({}) is None
+    env = {"CM_OBS_PASSWORD": "pw"}
+    assert obs_wire(env) is None and not env  # no port: nothing to connect to
+
     def wait(cond, secs=8):
         end = time.time() + secs
         while time.time() < end:
@@ -2980,7 +2991,7 @@ def transcribe_selftest(d):
     from .transcribe import (
         VAD_MODELS, VAD_URL, WHISPER_DEFAULT, WHISPER_MODELS, WHISPER_URL, Cancelled, _esc, model_download, model_file,
         model_ready, srt_parse, srt_text, stamp, transcribe, transcript_paths, txt_text, whisper_command, whisper_ok,
-        whisper_parse, write_transcript)
+        whisper_parse, whisper_wire, write_transcript)
     d.mkdir(parents=True, exist_ok=True)
 
     # the pinned models: official URLs, a size and a SHA-256 each; a name outside the list never becomes a path
@@ -2996,6 +3007,9 @@ def transcribe_selftest(d):
             raise AssertionError(bad)
         except ValueError:
             pass
+    # Denwright's choice: a name in the list or nothing
+    assert all(whisper_wire({"CM_WHISPER_MODEL": m}) == m for m in WHISPER_MODELS) and whisper_wire({}) is None
+    assert not any(whisper_wire({"CM_WHISPER_MODEL": m}) for m in ("", "TINY", " tiny", "tiny\n", "large-v9", "../tiny"))
 
     # the command line: first audio track only, 16 kHz mono into whisper, JSON out, progress on stdout
     weird = d / "it's [a],b;c d"

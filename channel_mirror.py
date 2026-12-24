@@ -14,13 +14,15 @@ def need_numpy():
     if importlib.util.find_spec("numpy"):
         return
     import importlib
+    import os
     import site
     import subprocess
     venv = sys.prefix != sys.base_prefix  # a venv has no per-user site-packages
     print("Mirradeck needs numpy - installing it (once)...", file=sys.stderr)
     try:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "numpy"] + ([] if venv else ["--user"]),
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                              env={k: v for k, v in os.environ.items() if k != "CM_OBS_PASSWORD"})  # (obs_wire)
     except (OSError, subprocess.CalledProcessError):
         why = "Mirradeck couldn't install numpy. Install it yourself:  python -m pip install numpy"
         if sys.stderr is None:  # pythonw: no console to say it in

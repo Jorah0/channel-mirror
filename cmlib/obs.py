@@ -17,6 +17,16 @@ from .link import link_private
 OBS_HOST, OBS_PORT = "127.0.0.1", 4455  # OBS > Tools > WebSocket Server Settings
 
 
+def obs_wire(env):
+    """Denwright's quick wire: what Mirradeck was started with for the OBS on this PC -> (port, password), or None when
+    there's no port from 1024 to 65535. Taken out of env, so nothing started from here inherits the password."""
+    port, password = env.pop("CM_OBS_PORT", ""), env.pop("CM_OBS_PASSWORD", "")
+    return (int(port), password) if re.fullmatch("[0-9]{4,5}", port) and 1024 <= int(port) <= 65535 else None
+
+
+OBS_WIRE = obs_wire(os.environ)  # only ever used to connect: never shown in the fields, never in the settings
+
+
 OBS_FEED_PORT = 8767  # the soundboard feed's link (the music stream's is MUSIC_PORT)
 
 
